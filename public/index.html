@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MAFIA Vendetta</title>
+<link rel="stylesheet" href="style.css" />
+<link rel="stylesheet" href="css/screen2-lobby.css" />
+<link rel="stylesheet" href="css/screen3-gamelobby.css" />
+<link rel="stylesheet" href="css/screen4-join.css" />
+<link rel="stylesheet" href="css/screen5-game.css" />
+</head>
+<body>
+
+<div class="container">
+
+  <!-- Экран 1: Вход -->
+  <div class="login-screen" id="loginScreen">
+    <p class="tagline">Доверяй · Обманывай · Выживай</p>
+
+    <a href="/login" class="discord-btn">
+      <svg viewBox="0 0 24 24" fill="currentColor">
+        <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
+      </svg>
+      Войти через Discord
+    </a>
+  </div>
+
+  <!-- Экран 2: Лобби (после входа) -->
+  <div class="lobby-screen" id="lobbyScreen">
+    <div class="user-card">
+      <img id="userAvatar" src="" alt="Аватар">
+      <div>
+        <div class="name" id="userName">Загрузка...</div>
+        <div class="status">● В сети</div>
+      </div>
+    </div>
+
+    <div class="lobby-title">Выберите действие</div>
+
+    <div class="actions">
+      <button class="action-btn" id="createGameBtn">
+        <span class="emoji">🎮</span>
+        Создать игру
+      </button>
+      <button class="action-btn" id="joinGameBtn">
+        <span class="emoji">🚪</span>
+        Присоединиться
+      </button>
+      <button class="action-btn" id="quickGameBtn">
+        <span class="emoji">⚡</span>
+        Быстрая игра
+      </button>
+    </div>
+  </div>
+
+<!-- Экран 3: Лобби созданной игры -->
+<div class="game-lobby-screen" id="gameLobbyScreen">
+  <div class="game-header">
+    <div class="room-code">
+      Код комнаты: <span id="roomCode">XXXX</span>
+    </div>
+    <button class="back-btn" id="backBtn">← Назад</button>
+  </div>
+
+  <div class="lobby-title">Игроки</div>
+
+  <div class="players-grid" id="playersGrid">
+    <!-- Места игроков будут здесь -->
+  </div>
+
+  <!-- ↓ ДОБАВЛЯЕМ -->
+  <div class="start-game-wrap">
+    <button class="start-btn" id="startGameBtn">▶ Начать игру</button>
+    <p class="start-hint" id="startHint"></p>
+  </div>
+</div>
+
+  <!-- Экран 4: Ввод кода комнаты -->
+  <div class="join-screen" id="joinScreen">
+    <div class="lobby-title">Присоединиться к игре</div>
+
+    <div class="join-card">
+      <p class="join-label">Введите код комнаты</p>
+      <input
+        type="text"
+        id="codeInput"
+        class="code-input"
+        maxlength="4"
+        placeholder="XXXX"
+        autocomplete="off"
+      >
+      <p class="join-error" id="joinError"></p>
+
+      <div class="join-actions">
+        <button class="back-btn" id="joinBackBtn">← Назад</button>
+        <button class="action-btn join-btn" id="joinConfirmBtn">
+          Войти
+        </button>
+      </div>
+    </div>
+  </div>
+  
+<!-- Экран 5: Игровой экран -->
+<div class="game-screen" id="gameScreen">
+
+  <!-- Центр для карт -->
+  <div class="center-area">
+
+    <!-- Места игроков -->
+    <div class="seat seat-top"          data-seat="0"></div>
+    <div class="seat seat-top-left"     data-seat="1"></div>
+    <div class="seat seat-top-right"    data-seat="2"></div>
+    <div class="seat seat-left"         data-seat="3"></div>
+    <div class="seat seat-right"        data-seat="4"></div>
+    <div class="seat seat-bottom-left"  data-seat="5"></div>
+    <div class="seat seat-bottom-right" data-seat="6"></div>
+
+    <!-- Центр стола -->
+<div class="table-center">
+
+  <div class="roles-area">
+    <div class="cards-fan roles-fan" id="rolesFan"></div>
+  </div>
+
+  <div class="characters-area">
+    <div class="cards-fan characters-fan" id="charactersFan"></div>
+  </div>
+
+<!-- Стопки колод -->
+<div class="decks-area" id="decksArea" style="display: none;">
+  <div class="deck-stack" id="mainDeckStack">
+    <div class="deck-count" id="mainDeckCount">0</div>
+    <img src="img/cards/main/back.png" class="deck-img" draggable="false">
+    <div class="deck-label">Основная</div>
+  </div>
+  <div class="deck-stack" id="skillsDeckStack">
+    <div class="deck-count" id="skillsDeckCount">0</div>
+    <img src="img/cards/skills/back.png" class="deck-img" draggable="false">
+    <div class="deck-label">Навыки</div>
+  </div>
+
+  <!-- Открытые карты навыков справа -->
+  <div class="skills-on-table" id="skillsOnTable"></div>
+</div>
+
+</div>
+  </div>
+
+  <!-- Колонка игроков справа -->
+  <div class="players-side" id="playersSide"></div>
+
+  <!-- Моя кнопка снизу -->
+  <div class="my-button-wrap">
+    <button class="my-tablet-btn" id="myTabletBtn">
+      <img id="myAvatar" src="" alt="">
+      <span id="myName">Ты</span>
+    </button>
+  </div>
+
+  <!-- Overlay для планшета -->
+  <div class="tablet-overlay" id="tabletOverlay">
+    <div class="tablet-modal">
+      <button class="tablet-close" id="tabletClose">✕</button>
+      <div class="tablet-header">
+        <img id="tabletAvatar" src="" alt="">
+        <span id="tabletName" class="tablet-name"></span>
+      </div>
+
+<div class="tablet-img-wrap">
+  <img src="img/gameScreen.png" class="tablet-img" alt="планшет">
+
+  <div class="tablet-role-card" id="tabletRoleCard">
+    <img class="card-face" id="tabletRoleImg" src="" alt="" draggable="false">
+    <img class="card-overlay" id="tabletRoleOverlay" src="" alt="" draggable="false">
+  </div>
+
+  <!-- Персонаж -->
+  <div class="tablet-character-card" id="tabletCharacterCard">
+    <img class="card-face" id="tabletCharacterImg" src="" alt="" draggable="false">
+  </div>
+
+  <div class="tablet-hearts" id="tabletHearts"></div>
+  <div class="tablet-coins" id="tabletCoins"></div>
+
+  <!-- Инвентарь: 3 слота справа -->
+  <div class="tablet-inv tablet-inv1" id="tabletInv1"></div>
+  <div class="tablet-inv tablet-inv2" id="tabletInv2"></div>
+  <div class="tablet-inv tablet-inv3" id="tabletInv3"></div>
+
+  <!-- Навыки: зона «навичка» -->
+  <div class="tablet-skills" id="tabletSkills"></div>
+</div>
+    </div>
+  </div>
+
+</div>
+
+</div>
+
+<!-- Скрипты в конце страницы -->
+<script src="/socket.io/socket.io.js"></script>
+<script src="sounds.js"></script>
+<script src="main.js"></script>
+
+</body>
+</html>

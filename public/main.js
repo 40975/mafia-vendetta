@@ -1,0 +1,1492 @@
+// ====================================
+// Подключение к серверу
+// ====================================
+const socket = io();
+
+// Текущий пользователь
+let currentUser = null;
+let myCharacter = null;
+let publicCharacters = {};
+
+// === Игровой цикл ===
+let myHand = [];
+let currentTurnId = null;
+let isMyTurn = false;
+let selectedCard = null;
+
+// === Инвентарь, навыки, вскрытые роли ===
+let allEquipment = {};      // { playerId: {weapon, car, casino, zasada} }
+let allSkills = {};         // { playerId: [skill, ...] }
+let mySkills = [];          // [skillId, ...]
+let revealedRoles = {};     // { playerId: {type} }
+let skillCost = 3;
+
+const ROLE_NAMES = { sheriff: 'Шериф', mafia: 'Мафия', detective: 'Детектив', renegade: 'Отступник' };
+const SLOT_ICONS = { weapon: '🔫', car: '🚗', casino: '🎰', zasada: '⛺' };
+
+// Характеристики оружия для отображения (совпадают с сервером)
+const WEAPON_INFO = {
+  'pistolet':         { range: 2, shots: 1 },
+  'pistolet-avtomat': { range: 1, shots: '∞' },
+  'poluavtomat':      { range: 2, shots: 2 },
+  'drobovik':         { range: 1, shots: 2 },
+  'vintovka':         { range: 3, shots: 1 },
+  'pulemet':          { range: 4, shots: 1 },
+  'avtomat':          { range: 5, shots: 1 },
+};
+
+// ====================================
+// Загрузка пользователя (Discord login)
+// ====================================
+const params = new URLSearchParams(window.location.search);
+const session = params.get('session');
+
+if (session) {
+  localStorage.setItem('session', session);
+  window.history.replaceState({}, '', '/');
+}
+
+const savedSession = localStorage.getItem('session');
+
+if (savedSession) {
+  fetch('/api/me?session=' + savedSession)
+    .then(response => response.json())
+    .then(data => {
+      if (data.loggedIn) {
+        currentUser = data.user;
+        document.getElementById('loginScreen').style.display = 'none';
+        document.getElementById('lobbyScreen').style.display = 'block';
+        document.getElementById('userName').textContent = data.user.displayName;
+        document.getElementById('userAvatar').src = data.user.avatar;
+      } else {
+        localStorage.removeItem('session');
+      }
+    });
+}
+
+// ====================================
+// Кнопки
+// ====================================
+document.addEventListener('DOMContentLoaded', () => {
+
+  document.getElementById('startGameBtn').addEventListener('click', () => {
+    socket.emit('startGame');
+  });
+
+  document.getElementById('createGameBtn').addEventListener('click', () => {
+    if (!currentUser) return alert('Сначала войди через Discord');
+    socket.emit('createRoom', { user: currentUser });
+  });
+
+  document.getElementById('joinGameBtn').addEventListener('click', openJoinScreen);
+
+  // Быстрая игра с ботами
+  const quickBtn = document.getElementById('quickGameBtn');
+  if (quickBtn) {
+    quickBtn.addEventListener('click', () => {
+      if (!currentUser) return alert('Сначала войди через Discord (или открой /bot для теста)');
+      socket.emit('quickGame', { user: currentUser });
+      showNotification('Собираем стол с ботами...');
+    });
+  }
+
+  document.getElementById('backBtn').addEventListener('click', () => {
+    socket.emit('leaveRoom');
+    showScreen('lobbyScreen');
+  });
+
+  document.getElementById('joinBackBtn').addEventListener('click', () => {
+    showScreen('lobbyScreen');
+  });
+
+  document.getElementById('joinConfirmBtn').addEventListener('click', tryJoinRoom);
+
+  const codeInput = document.getElementById('codeInput');
+  codeInput.addEventListener('input', (e) => {
+    e.target.value = e.target.value.toUpperCase();
+  });
+  codeInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') tryJoinRoom();
+  });
+
+  // Кнопка Закончить ход
+  const btnWrap = document.querySelector('.my-button-wrap');
+  if (btnWrap) {
+    const endBtn = document.createElement('button');
+    endBtn.id = 'endTurnBtn';
+    endBtn.className = 'end-turn-btn';
+    endBtn.textContent = 'Закончить ход';
+    endBtn.style.display = 'none';
+    endBtn.addEventListener('click', () => {
+      socket.emit('endMyTurn');
+    });
+    btnWrap.appendChild(endBtn);
+
+    // Кнопка обмена монет на сердце (3💰 → 1❤️)
+    const heartBtn = document.createElement('button');
+    heartBtn.id = 'buyHeartBtn';
+    heartBtn.className = 'end-turn-btn buy-heart-btn';
+    heartBtn.textContent = '3💰 → ❤️';
+    heartBtn.title = 'Обменять 3 монеты на 1 сердце';
+    heartBtn.style.display = 'none';
+    heartBtn.addEventListener('click', () => {
+      socket.emit('buyHeart');
+    });
+    btnWrap.appendChild(heartBtn);
+  }
+
+  const closeBtn = document.getElementById('tabletClose');
+  const overlay = document.getElementById('tabletOverlay');
+
+  if (closeBtn) closeBtn.addEventListener('click', closeTablet);
+
+  if (overlay) {
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeTablet();
+    });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeTablet();
+  });
+
+  // Обновляем масштаб планшета при ресайзе
+  window.addEventListener('resize', () => {
+    if (document.getElementById('tabletOverlay').classList.contains('active')) {
+      updateTabletScale();
+    }
+  });
+});
+
+// ====================================
+// Масштабирование планшета
+// ====================================
+function updateTabletScale() {
+  const wrap = document.querySelector('.tablet-img-wrap');
+  const img = document.querySelector('.tablet-img');
+  if (!wrap || !img) return;
+
+  const naturalW = img.naturalWidth || 700;
+  const rect = img.getBoundingClientRect();
+  const scale = rect.width / naturalW;
+
+  wrap.style.setProperty('--tablet-scale', scale.toFixed(4));
+}
+
+function ensureTabletScale() {
+  const img = document.querySelector('.tablet-img');
+  if (!img) return;
+  if (img.complete && img.naturalWidth) {
+    updateTabletScale();
+  } else {
+    img.onload = updateTabletScale;
+    img.onerror = updateTabletScale;
+  }
+}
+
+// ====================================
+// События от сервера
+// ====================================
+socket.on('roomCreated', (room) => {
+  roomAutoStart = !!room.autoStart;
+  document.getElementById('roomCode').textContent = room.code;
+  renderPlayers(room.players);
+  showScreen('gameLobbyScreen');
+});
+
+socket.on('roomUpdate', (room) => {
+  roomAutoStart = !!room.autoStart;
+  document.getElementById('roomCode').textContent = room.code;
+  renderPlayers(room.players);
+  showScreen('gameLobbyScreen');
+});
+
+socket.on('joinError', (message) => {
+  document.getElementById('joinError').textContent = message;
+});
+
+let gamePlayers = [];
+let hostId = null;
+let myRole = null;
+let publicRoles = {};
+let roomAutoStart = false; // авто-старт только у «Быстрой игры»
+
+socket.on('rolesUpdate', (data) => {
+  publicRoles = data.publicRoles || {};
+  renderRolesFan(data.rolesAvailable);
+  renderGameLayout();
+
+  if (data.rolesAvailable.length === 0) {
+    const fan = document.getElementById('rolesFan');
+    if (fan) fan.style.display = 'none';
+  }
+});
+
+socket.on('gameStarted', (data) => {
+  gamePlayers = data.players;
+  hostId = data.hostId;
+  revealedRoles = {};
+  allEquipment = {};
+  allSkills = {};
+  mySkills = [];
+  if (typeof sfxResetLog === 'function') sfxResetLog();
+  renderRolesFan(data.rolesAvailable);
+  showScreen('gameScreen');
+});
+
+let playerStats = {};
+
+socket.on('statsUpdate', (data) => {
+  playerStats = data.playerStats;
+  renderGameLayout();
+  updateMyTabletRole();
+  updateActionButtons();
+});
+
+socket.on('charactersAvailable', (data) => {
+  renderCharactersFan(data.count);
+});
+
+socket.on('charactersUpdate', (data) => {
+  publicCharacters = data.publicCharacters;
+
+  if (publicCharacters[currentUser.id]) {
+    myCharacter = publicCharacters[currentUser.id];
+  }
+
+  const fan = document.getElementById('charactersFan');
+  if (typeof data.takenIndex === 'number') {
+    const card = fan.querySelector(`[data-index="${data.takenIndex}"]`);
+    if (card) card.classList.add('taken');
+  }
+
+  if (data.remaining === 0) {
+    fan.style.display = 'none';
+  }
+
+  updateMyTabletRole();
+});
+
+let prevTableSkillUids = [];   // для анимации замены карты на столе
+let tabletPrevSkillUids = {};  // { playerId: [uid...] } — для анимации выкладки навыка на планшет
+
+socket.on('decksReady', (data) => {
+  document.getElementById('decksArea').style.display = 'flex';
+  document.getElementById('mainDeckCount').textContent = data.mainCount;
+  document.getElementById('skillsDeckCount').textContent = data.skillsCount;
+  if (data.skillCost) skillCost = data.skillCost;
+
+  const container = document.getElementById('skillsOnTable');
+  container.innerHTML = '';
+
+  if (data.skillsOnTable && data.skillsOnTable.length > 0) {
+    data.skillsOnTable.forEach(skill => {
+      const wrap = document.createElement('div');
+      wrap.className = 'skill-wrap';
+      // Новая карта на месте купленной — въезжает с анимацией
+      if (!prevTableSkillUids.includes(skill.uid)) {
+        wrap.classList.add('skill-dealt');
+      }
+      wrap.title = skill.name + ' | ' + skill.ability;
+
+      const img = document.createElement('img');
+      img.src = 'img/cards/skills/' + skill.id + '.png';
+      img.className = 'skill-open-card';
+      img.alt = skill.name;
+      img.draggable = false;
+      wrap.appendChild(img);
+
+      const price = document.createElement('div');
+      price.className = 'skill-price';
+      price.textContent = skillCost + ' 💰';
+      wrap.appendChild(price);
+
+      wrap.addEventListener('click', () => {
+        if (!isMyTurn) {
+          showNotification('Навыки можно покупать только в свой ход', 'error');
+          return;
+        }
+        socket.emit('buySkill', { uid: skill.uid });
+      });
+
+      container.appendChild(wrap);
+    });
+  }
+
+  prevTableSkillUids = (data.skillsOnTable || []).map(s => s.uid);
+});
+
+socket.on('equipmentUpdate', (data) => {
+  allEquipment = data.equipment || {};
+  allSkills = data.playerSkills || {};
+  if (currentUser) {
+    mySkills = (allSkills[currentUser.id] || []).map(s => s.id);
+  }
+  renderGameLayout();
+  updateMyTabletRole();
+});
+
+socket.on('charactersFinalized', () => {
+  const fan = document.getElementById('charactersFan');
+  if (fan) fan.remove();
+});
+
+// === ИГРОВОЙ ЦИКЛ ===
+socket.on('myHand', (hand) => {
+  myHand = hand;
+  renderHand();
+});
+
+socket.on('handsCount', (counts) => {
+  updateHandsCount(counts);
+});
+
+socket.on('turnStarted', (data) => {
+  currentTurnId = data.playerId;
+  isMyTurn = currentUser && data.playerId === currentUser.id;
+  renderTurnIndicator(data);
+  if (isMyTurn) {
+    socket.emit('getMyHand');
+    showNotification('Ваш ход!');
+    if (typeof playSfx === 'function') playSfx('turn', 0.8);
+  }
+  updateActionButtons();
+  // Обновить руку (доступность карт)
+  renderHand();
+});
+
+// Кнопки «Закончить ход» и «3💰 → ❤️» видны только в свой ход
+function updateActionButtons() {
+  const endBtn = document.getElementById('endTurnBtn');
+  if (endBtn) endBtn.style.display = isMyTurn ? 'inline-block' : 'none';
+
+  const heartBtn = document.getElementById('buyHeartBtn');
+  if (heartBtn) {
+    const st = currentUser && playerStats[currentUser.id];
+    const canBuy = isMyTurn && st && st.hearts > 0 && st.hearts < st.maxHearts && st.coins >= skillCost;
+    heartBtn.style.display = canBuy ? 'inline-block' : 'none';
+  }
+
+  // Поднимаем руку карт, когда появились кнопки действий — чтобы они не перекрывали карты
+  const anyBtn = isMyTurn;
+  document.body.classList.toggle('action-btns-visible', anyBtn);
+}
+
+socket.on('gameLog', (log) => {
+  renderGameLog(log);
+  if (typeof sfxOnGameLog === 'function') sfxOnGameLog(log);
+});
+
+socket.on('deckUpdate', (data) => {
+  const mainCount = document.getElementById('mainDeckCount');
+  if (mainCount) mainCount.textContent = data.mainCount;
+});
+
+socket.on('playError', (msg) => {
+  showNotification(msg, 'error');
+});
+
+socket.on('gameEnded', (data) => {
+  showGameEndModal(data);
+  // Своя победа — фанфары, чужая — печальная гитара
+  if (typeof playSfx === 'function') {
+    const winners = Array.isArray(data.winner) ? data.winner : (data.winner ? [data.winner] : []);
+    const iWon = currentUser && winners.some(w => w.id === currentUser.id);
+    playSfx(iWon ? 'win' : 'lose', 0.9);
+  }
+});
+
+// === Сервер прислал мою роль ===
+socket.on('yourRole', (card) => {
+  myRole = card;
+  document.querySelectorAll('.choice-card').forEach(c => {
+    if (!c.classList.contains('taken')) {
+      c.classList.add('disabled');
+    }
+  });
+  updateMyTabletRole();
+});
+
+// === Вскрытие роли погибшего ===
+socket.on('roleRevealed', (data) => {
+  if (data.role) {
+    revealedRoles[data.playerId] = data.role;
+    showNotification(`💀 ${data.playerName} — ${ROLE_NAMES[data.role.type] || data.role.type}`);
+  }
+  renderGameLayout();
+  updateMyTabletRole();
+});
+
+// ====================================
+// Рендер игрового поля
+// ====================================
+function renderGameLayout() {
+  if (!currentUser) return;
+  const me = gamePlayers.find(p => p.id === currentUser.id);
+  const others = gamePlayers.filter(p => p.id !== currentUser.id);
+
+  if (me) {
+    const isHost = me.id === hostId;
+    document.getElementById('myAvatar').src = me.avatar;
+    document.getElementById('myName').innerHTML =
+      me.displayName + (isHost ? ' <span class="crown">👑</span>' : '');
+    document.getElementById('myTabletBtn').onclick = () => openTablet(me);
+  }
+
+  // Сидячий порядок совпадает с ходом по часовой стрелке:
+  // сервер идёт room.players снизу вверх (я → левый → верхний → правый),
+  // значит следующий за мной сидит слева, дальше — сверху слева и т.д.
+  const seatOrder = [
+    'seat-left',
+    'seat-top-left', 'seat-top',
+    'seat-top-right', 'seat-right',
+    'seat-bottom-right', 'seat-bottom-left'
+  ];
+
+  document.querySelectorAll('.seat').forEach(s => {
+    s.classList.remove('active');
+    s.innerHTML = '';
+  });
+
+  others.forEach((p, i) => {
+    if (i >= seatOrder.length) return;
+    const seatEl = document.querySelector('.' + seatOrder[i]);
+    if (!seatEl) return;
+
+    const isHost = p.id === hostId;
+    const dead = playerStats[p.id] && playerStats[p.id].hearts <= 0;
+    seatEl.classList.add('active');
+    seatEl.innerHTML = `
+    <div class="seat-card${dead ? ' dead' : ''}" data-player-id="${p.id}">
+      <img src="${p.avatar}" alt="">
+      <div class="sname">${p.displayName}${isHost ? ' <span class="crown">👑</span>' : ''}${isSheriff(p.id) ? ' 🤠' : ''}</div>
+      <div class="shearts">${renderHearts(p.id)}</div>
+      ${renderEquipIcons(p.id)}
+      <div class="hand-count" id="hand-${p.id}"></div>
+    </div>
+    `;
+    seatEl.querySelector('.seat-card').addEventListener('click', () => openTablet(p));
+  });
+
+  const side = document.getElementById('playersSide');
+  side.innerHTML = '';
+
+  // Полный список: сначала все игроки, включая меня (я — первой/первым и подсвечен)
+  const allOrdered = me ? [me, ...others] : others;
+  allOrdered.forEach(p => {
+    const isHost = p.id === hostId;
+    const isMeCard = currentUser && p.id === currentUser.id;
+    const dead = playerStats[p.id] && playerStats[p.id].hearts <= 0;
+    const card = document.createElement('div');
+    card.className = 'player-card-side' + (dead ? ' dead' : '') + (isMeCard ? ' me' : '');
+    card.dataset.playerId = p.id;
+    card.innerHTML = `
+    <img src="${p.avatar}" alt="">
+    <div class="pinfo">
+      <div class="pname">${p.displayName}${isMeCard ? ' (ты)' : ''}${isHost ? ' <span class="crown">👑</span>' : ''}${isSheriff(p.id) ? ' 🤠' : ''}</div>
+      <div class="phearts">${renderHearts(p.id)}</div>
+      ${renderEquipIcons(p.id)}
+      <div class="hand-count" id="side-hand-${p.id}"></div>
+    </div>
+    `;
+    card.addEventListener('click', () => openTablet(p));
+    side.appendChild(card);
+  });
+}
+
+// Иконки инвентаря и навыков игрока
+function renderEquipIcons(playerId) {
+  const eq = allEquipment[playerId];
+  const skills = allSkills[playerId] || [];
+  if (!eq && skills.length === 0) return '';
+
+  let html = '<div class="sequip">';
+  if (eq) {
+    for (const slot of ['weapon', 'car', 'casino', 'zasada']) {
+      if (eq[slot]) {
+        html += `<span title="${eq[slot].name}">${SLOT_ICONS[slot]}</span>`;
+      }
+    }
+  }
+  for (const s of skills) {
+    html += `<span class="sequip-skill" title="${s.name}">⭐</span>`;
+  }
+  html += '</div>';
+  return html;
+}
+
+function updateHandsCount(counts) {
+  for (const pid in counts) {
+    const el = document.getElementById(`hand-${pid}`);
+    const sideEl = document.getElementById(`side-hand-${pid}`);
+    const text = `🎴 ${counts[pid]}`;
+    if (el) el.textContent = text;
+    if (sideEl) sideEl.textContent = text;
+  }
+}
+
+function renderTurnIndicator(data) {
+  let indicator = document.getElementById('turnIndicator');
+  if (!indicator) {
+    indicator = document.createElement('div');
+    indicator.id = 'turnIndicator';
+    indicator.className = 'turn-indicator';
+    document.body.appendChild(indicator); // за пределами игрового поля — не перекрывает игроков
+  }
+
+  const player = gamePlayers.find(p => p.id === data.playerId);
+  indicator.innerHTML = `
+    <span class="turn-icon">⏳</span>
+    Ход: <strong>${player?.displayName || '...'}</strong>
+    ${isMyTurn ? '<span class="my-turn-badge">ВАШ ХОД</span>' : ''}
+  `;
+
+  document.querySelectorAll('.seat-card, .player-card-side').forEach(el => {
+    el.classList.remove('active-turn');
+  });
+
+  if (data.playerId) {
+    document.querySelectorAll(`[data-player-id="${data.playerId}"]`).forEach(el => {
+      el.classList.add('active-turn');
+    });
+  }
+}
+
+function renderHand() {
+  let handEl = document.getElementById('myHand');
+  if (!handEl) {
+    handEl = document.createElement('div');
+    handEl.id = 'myHand';
+    handEl.className = 'my-hand';
+    document.querySelector('.game-screen').appendChild(handEl);
+  }
+
+  handEl.innerHTML = '';
+
+  if (!isMyTurn) {
+    handEl.classList.add('disabled');
+  } else {
+    handEl.classList.remove('disabled');
+  }
+
+  myHand.forEach(card => {
+    const div = document.createElement('div');
+    div.className = 'hand-card';
+    div.dataset.uid = card.uid;
+    div.innerHTML = `
+      <img src="img/cards/main/${card.id}.png" alt="${card.name}" draggable="false">
+      <span class="card-name">${card.name}</span>
+    `;
+
+    if (isMyTurn) {
+      div.addEventListener('click', () => {
+        selectCard(card, div);
+      });
+    }
+
+    handEl.appendChild(div);
+  });
+}
+
+// ====================================
+// Розыгрыш карты: режимы и цели
+// ====================================
+
+// Какие режимы доступны для карты с учётом персонажа и навыков
+function getCardModes(card) {
+  const charId = myCharacter ? myCharacter.id : null;
+  const modes = [];
+
+  if (card.id === 'vystrel') {
+    modes.push({ mode: 'normal', label: '🔫 Выстрел', needsTarget: true });
+    if (mySkills.includes('myuzik-holl')) {
+      modes.push({ mode: 'asBar', label: '🍺 Сыграть как Бар', needsTarget: false });
+    }
+  } else if (card.id === 'bar') {
+    modes.push({ mode: 'normal', label: '🍺 Бар (+1 жизнь)', needsTarget: false });
+    if (mySkills.includes('myuzik-holl')) {
+      modes.push({ mode: 'asVystrel', label: '🔫 Сыграть как Выстрел', needsTarget: true });
+    }
+  } else if (card.id === 'mimo') {
+    modes.push({ mode: 'normal', label: '💨 Сбросить', needsTarget: false });
+    if (mySkills.includes('myuzik-holl')) {
+      modes.push({ mode: 'asBar', label: '🍺 Сыграть как Бар', needsTarget: false });
+    }
+  } else if (card.id === 'vorovstvo') {
+    modes.push({ mode: 'normal', label: '🖐 Воровство', needsTarget: true });
+    if (charId === 'white-ross') {
+      modes.push({ mode: 'asVystrel', label: '🔫 Как Выстрел (Белый Росс)', needsTarget: true });
+      modes.push({ mode: 'asMimo', label: '💨 Как Мимо (Белый Росс)', needsTarget: false });
+    }
+  } else if (card.id === 'vzryv') {
+    // Взрыв действует на ВСЕХ владельцев автомобилей — цель не нужна
+    modes.push({ mode: 'normal', label: card.name, needsTarget: false });
+  } else if (card.id === 'konfiskaciya') {
+    modes.push({ mode: 'normal', label: card.name, needsTarget: true });
+  } else {
+    modes.push({ mode: 'normal', label: card.name, needsTarget: false });
+  }
+
+  return modes;
+}
+
+function selectCard(card, element) {
+  removeSelectors();
+  document.querySelectorAll('.hand-card').forEach(el => el.classList.remove('selected'));
+
+  const modes = getCardModes(card);
+
+  if (modes.length === 1) {
+    const m = modes[0];
+    if (m.needsTarget) {
+      selectedCard = card;
+      element.classList.add('selected');
+      showTargetSelector(card, m.mode);
+    } else {
+      socket.emit('playCard', { cardUid: card.uid, mode: m.mode });
+    }
+    return;
+  }
+
+  // Несколько режимов — показываем выбор
+  selectedCard = card;
+  element.classList.add('selected');
+  showModeSelector(card, modes);
+}
+
+function showModeSelector(card, modes) {
+  removeSelectors();
+
+  const selector = document.createElement('div');
+  selector.id = 'modeSelector';
+  selector.className = 'target-selector';
+  selector.innerHTML = `<div class="target-label">Как сыграть «${card.name}»?</div>`;
+
+  modes.forEach(m => {
+    const btn = document.createElement('button');
+    btn.className = 'target-btn';
+    btn.textContent = m.label;
+    btn.onclick = () => {
+      selector.remove();
+      if (m.needsTarget) {
+        showTargetSelector(card, m.mode);
+      } else {
+        socket.emit('playCard', { cardUid: card.uid, mode: m.mode });
+        clearCardSelection();
+      }
+    };
+    selector.appendChild(btn);
+  });
+
+  const cancel = document.createElement('button');
+  cancel.className = 'target-btn cancel';
+  cancel.textContent = 'Отмена';
+  cancel.onclick = () => {
+    selector.remove();
+    clearCardSelection();
+  };
+  selector.appendChild(cancel);
+
+  document.querySelector('.game-screen').appendChild(selector);
+}
+
+function showTargetSelector(card, mode) {
+  removeSelectors();
+
+  const aliveOthers = gamePlayers.filter(p =>
+    p.id !== currentUser.id && (!playerStats[p.id] || playerStats[p.id].hearts > 0)
+  );
+
+  const selector = document.createElement('div');
+  selector.id = 'targetSelector';
+  selector.className = 'target-selector';
+  selector.innerHTML = '<div class="target-label">Выберите цель:</div>';
+
+  aliveOthers.forEach(p => {
+    const btn = document.createElement('button');
+    btn.className = 'target-btn';
+    btn.innerHTML = `<img src="${p.avatar}" width="32">${p.displayName}`;
+    btn.onclick = () => {
+      selector.remove();
+      // Конфискация — второй шаг: выбрать, какое снаряжение сбросить
+      if (card.id === 'konfiskaciya' && mode === 'normal') {
+        showEquipSlotSelector(card, p);
+        return;
+      }
+      socket.emit('playCard', { cardUid: selectedCard.uid, targetId: p.id, mode: mode });
+      clearCardSelection();
+    };
+    selector.appendChild(btn);
+  });
+
+  // Особый выстрел Малого Флемми — бьёт всех без автомобиля
+  if (card.id === 'vystrel' && mode === 'normal' && myCharacter && myCharacter.id === 'little-flemmy') {
+    const flemmyBtn = document.createElement('button');
+    flemmyBtn.className = 'target-btn flemmy-btn';
+    flemmyBtn.innerHTML = '💥 Особый выстрел: всем без автомобиля';
+    flemmyBtn.onclick = () => {
+      socket.emit('playCard', { cardUid: selectedCard.uid, mode: 'flemmy' });
+      selector.remove();
+      clearCardSelection();
+    };
+    selector.appendChild(flemmyBtn);
+  }
+
+  const cancel = document.createElement('button');
+  cancel.className = 'target-btn cancel';
+  cancel.textContent = 'Отмена';
+  cancel.onclick = () => {
+    selector.remove();
+    clearCardSelection();
+  };
+  selector.appendChild(cancel);
+
+  document.querySelector('.game-screen').appendChild(selector);
+}
+
+// Выбор слота снаряжения для конфискации
+function showEquipSlotSelector(card, target) {
+  removeSelectors();
+
+  const eq = allEquipment[target.id] || {};
+  const filled = ['weapon', 'car', 'casino', 'zasada'].filter(slot => eq[slot]);
+
+  if (filled.length === 0) {
+    showNotification(`У ${target.displayName} нет снаряжения на планшете`, 'error');
+    clearCardSelection();
+    return;
+  }
+
+  const selector = document.createElement('div');
+  selector.id = 'targetSelector';
+  selector.className = 'target-selector';
+  selector.innerHTML = `<div class="target-label">Что конфисковать у ${target.displayName}?</div>`;
+
+  filled.forEach(slot => {
+    const btn = document.createElement('button');
+    btn.className = 'target-btn';
+    btn.innerHTML = `${SLOT_ICONS[slot]} ${eq[slot].name}`;
+    btn.onclick = () => {
+      socket.emit('playCard', { cardUid: card.uid, targetId: target.id, mode: 'normal', equipSlot: slot });
+      selector.remove();
+      clearCardSelection();
+    };
+    selector.appendChild(btn);
+  });
+
+  const cancel = document.createElement('button');
+  cancel.className = 'target-btn cancel';
+  cancel.textContent = 'Отмена';
+  cancel.onclick = () => {
+    selector.remove();
+    clearCardSelection();
+  };
+  selector.appendChild(cancel);
+
+  document.querySelector('.game-screen').appendChild(selector);
+}
+
+function removeSelectors() {
+  const t = document.getElementById('targetSelector');
+  if (t) t.remove();
+  const m = document.getElementById('modeSelector');
+  if (m) m.remove();
+}
+
+function clearCardSelection() {
+  document.querySelectorAll('.hand-card').forEach(el => el.classList.remove('selected'));
+  selectedCard = null;
+}
+
+function renderGameLog(log) {
+  let logEl = document.getElementById('gameLog');
+  if (!logEl) {
+    logEl = document.createElement('div');
+    logEl.id = 'gameLog';
+    logEl.className = 'game-log';
+    document.querySelector('.game-screen').appendChild(logEl);
+  }
+
+  logEl.innerHTML = log.map(entry => `
+    <div class="log-entry">${entry.message}</div>
+  `).join('');
+
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+// Маленькое подтверждение с кнопками Да/Нет
+function showConfirm(msg, onYes) {
+  document.querySelectorAll('.confirm-pop').forEach(el => el.remove());
+  const pop = document.createElement('div');
+  pop.className = 'confirm-pop';
+  pop.innerHTML = `
+    <div class="confirm-text">${msg}</div>
+    <div class="confirm-btns">
+      <button class="confirm-btn yes">Да</button>
+      <button class="confirm-btn no">Нет</button>
+    </div>
+  `;
+  document.body.appendChild(pop);
+  pop.querySelector('.yes').onclick = () => { pop.remove(); onYes(); };
+  pop.querySelector('.no').onclick = () => pop.remove();
+}
+
+function showNotification(msg, type = 'info') {
+  const existing = document.querySelector('.notification');
+  if (existing) existing.remove();
+
+  const notif = document.createElement('div');
+  notif.className = `notification ${type}`;
+  notif.textContent = msg;
+  document.body.appendChild(notif);
+  setTimeout(() => notif.remove(), 3000);
+}
+
+function showGameEndModal(data) {
+  const existing = document.querySelector('.game-end-overlay');
+  if (existing) return;
+
+  const modal = document.createElement('div');
+  modal.className = 'game-end-overlay';
+  modal.innerHTML = `
+    <div class="game-end-modal">
+      <h1>Игра окончена</h1>
+      <p class="game-end-message">${data.message}</p>
+      <button onclick="location.reload()" class="action-btn">Вернуться в меню</button>
+    </div>
+  `;
+  document.body.appendChild(modal);
+}
+
+// ====================================
+// Функции
+// ====================================
+function showScreen(id) {
+  const screens = ['loginScreen', 'lobbyScreen', 'gameLobbyScreen', 'joinScreen', 'gameScreen'];
+  screens.forEach(s => {
+    const el = document.getElementById(s);
+    if (s === id) {
+      if (s === 'gameScreen') {
+        el.classList.add('active');
+        el.style.display = '';
+      } else {
+        el.style.display = 'block';
+      }
+    } else {
+      el.classList.remove('active');
+      el.style.display = 'none';
+    }
+  });
+}
+
+function openJoinScreen() {
+  document.getElementById('codeInput').value = '';
+  document.getElementById('joinError').textContent = '';
+  showScreen('joinScreen');
+  document.getElementById('codeInput').focus();
+}
+
+function tryJoinRoom() {
+  const code = document.getElementById('codeInput').value.trim().toUpperCase();
+  const errorEl = document.getElementById('joinError');
+
+  if (code.length !== 4) {
+    errorEl.textContent = 'Код должен состоять из 4 букв';
+    return;
+  }
+
+  errorEl.textContent = '';
+  socket.emit('joinRoom', { code, user: currentUser });
+}
+
+function renderPlayers(players) {
+  const grid = document.getElementById('playersGrid');
+  grid.innerHTML = '';
+
+  const totalSlots = Math.max(4, players.length);
+
+  for (let i = 0; i < totalSlots; i++) {
+    const slot = document.createElement('div');
+
+    if (players[i]) {
+      slot.className = 'player-slot';
+      slot.innerHTML = `
+        <img src="${players[i].avatar}" alt="Аватар">
+        <div>
+          <span class="slot-number">#${i + 1}</span>
+          <div class="player-name">${players[i].displayName}${players[i].isBot ? ' 🤖' : ''}</div>
+        </div>
+      `;
+    } else {
+      slot.className = 'player-slot empty';
+      slot.innerHTML = `Свободное место #${i + 1}`;
+    }
+
+    grid.appendChild(slot);
+  }
+
+  const MIN_PLAYERS = 4;
+  const startBtn = document.getElementById('startGameBtn');
+  const startHint = document.getElementById('startHint');
+  const startWrap = document.querySelector('.start-game-wrap');
+
+  const isHost = players[0] && currentUser && players[0].id === currentUser.id;
+
+  startWrap.style.display = 'block';
+
+  if (roomAutoStart) {
+    // Быстрая игра — стартует автоматически
+    startBtn.style.display = 'none';
+    startHint.textContent = 'Игра с ботами начнётся автоматически...';
+  } else if (isHost) {
+    startBtn.style.display = '';
+
+    if (players.length < MIN_PLAYERS) {
+      startBtn.disabled = true;
+      startBtn.classList.add('btn-disabled');
+      startHint.textContent = `Нужно минимум ${MIN_PLAYERS} игрока (сейчас ${players.length}) — добавь ботов 🤖`;
+    } else {
+      startBtn.disabled = false;
+      startBtn.classList.remove('btn-disabled');
+      startHint.textContent = '';
+    }
+  } else {
+    startBtn.style.display = 'none';
+    startHint.textContent = 'Ожидаем когда хост начнёт игру...';
+  }
+
+  // Кнопки управления ботами — только у хоста обычной комнаты
+  let botControls = document.getElementById('botControls');
+  const showBotControls = isHost && !roomAutoStart;
+  if (showBotControls && !botControls) {
+    botControls = document.createElement('div');
+    botControls.id = 'botControls';
+    botControls.className = 'bot-controls';
+
+    const addBtn = document.createElement('button');
+    addBtn.className = 'bot-ctrl-btn';
+    addBtn.textContent = '🤖 Добавить бота';
+    addBtn.addEventListener('click', () => socket.emit('addBot'));
+    botControls.appendChild(addBtn);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.className = 'bot-ctrl-btn';
+    removeBtn.textContent = '✖ Убрать бота';
+    removeBtn.addEventListener('click', () => {
+      const lastBot = [...players].reverse().find(p => p.isBot);
+      if (lastBot) socket.emit('removeBot', { botId: lastBot.id });
+    });
+    botControls.appendChild(removeBtn);
+
+    startWrap.appendChild(botControls);
+  }
+  if (botControls) {
+    botControls.style.display = showBotControls ? 'flex' : 'none';
+    if (showBotControls) {
+      const botsCount = players.filter(p => p.isBot).length;
+      botControls.children[0].disabled = players.length >= 8;
+      botControls.children[1].disabled = botsCount === 0;
+    }
+  }
+}
+
+function renderCharactersFan(count) {
+  const fan = document.getElementById('charactersFan');
+  if (!fan) return;
+  fan.innerHTML = '';
+  fan.style.display = 'flex';
+
+  for (let i = 0; i < count; i++) {
+    const div = document.createElement('div');
+    div.className = 'character-card';
+    div.dataset.index = i;
+
+    const img = document.createElement('img');
+    img.src = 'img/cards/characters/back.png';
+    img.className = 'card-face';
+    img.draggable = false;
+    div.appendChild(img);
+
+    div.addEventListener('click', () => {
+      if (myCharacter) return;
+      socket.emit('pickCharacter', { index: parseInt(div.dataset.index) });
+      div.classList.add('taken');
+    });
+
+    fan.appendChild(div);
+  }
+}
+
+function isSheriff(playerId) {
+  return publicRoles[playerId] && publicRoles[playerId].type === 'sheriff';
+}
+
+function openTablet(player) {
+  document.getElementById('tabletAvatar').src = player.avatar;
+  document.getElementById('tabletName').textContent = player.displayName;
+
+  const roleCard = document.getElementById('tabletRoleCard');
+  const roleImg = document.getElementById('tabletRoleImg');
+  const roleOverlay = document.getElementById('tabletRoleOverlay');
+  roleCard.className = 'tablet-role-card';
+  roleOverlay.classList.remove('visible');
+  roleOverlay.src = '';
+
+  const isMe = currentUser && player.id === currentUser.id;
+  const playerPublic = publicRoles[player.id];
+  const revealed = revealedRoles[player.id];
+
+  const showRoleFace = (type) => {
+    roleCard.classList.add('visible', 'flipped', 'role-' + type);
+    roleImg.src = 'img/cards/role-' + type + '.png';
+    roleOverlay.src = 'img/cards/role-' + type + '1.png';
+    roleOverlay.classList.add('visible');
+  };
+
+  if (isMe && myRole) {
+    // Моя карта — лицом
+    showRoleFace(myRole.type);
+  } else if (revealed && revealed.type) {
+    // Роль вскрыта после гибели игрока
+    showRoleFace(revealed.type);
+  } else if (playerPublic && playerPublic.hasRole) {
+    if (playerPublic.type === 'sheriff') {
+      // Шериф открыт всем
+      showRoleFace('sheriff');
+    } else {
+      // Закрытая роль — рубашкой (без overlay)
+      roleCard.classList.add('visible');
+      roleImg.src = 'img/back-roles.png';
+    }
+  } else {
+    roleImg.src = '';
+  }
+
+  const stats = playerStats[player.id];
+  const heartsEl = document.getElementById('tabletHearts');
+  const coinsEl = document.getElementById('tabletCoins');
+
+  heartsEl.innerHTML = '';
+  coinsEl.innerHTML = '';
+
+  if (stats) {
+    for (let i = 0; i < stats.maxHearts; i++) {
+      const heart = document.createElement('span');
+      heart.className = 'heart';
+      heart.textContent = i < stats.hearts ? '❤️' : '🖤';
+      heartsEl.appendChild(heart);
+    }
+    for (let i = 0; i < stats.coins; i++) {
+      const coin = document.createElement('span');
+      coin.className = 'coin';
+      coin.textContent = '💰';
+      coinsEl.appendChild(coin);
+    }
+  }
+
+  const charCard = document.getElementById('tabletCharacterCard');
+  const charImg = document.getElementById('tabletCharacterImg');
+  charCard.classList.remove('visible');
+
+  const charOfPlayer = publicCharacters[player.id];
+  if (charOfPlayer) {
+    charCard.classList.add('visible');
+    charImg.src = 'img/cards/characters/' + charOfPlayer.id + '.png';
+  }
+
+  // Инвентарь и навыки игрока — раскладываем по зонам планшета
+  const inv1 = document.getElementById('tabletInv1'); // оружие
+  const inv2 = document.getElementById('tabletInv2'); // машина
+  const inv3 = document.getElementById('tabletInv3'); // засада + казино
+  const skillsBox = document.getElementById('tabletSkills');
+  if (inv1 && inv2 && inv3 && skillsBox) {
+    inv1.innerHTML = '';
+    inv2.innerHTML = '';
+    inv3.innerHTML = '';
+    skillsBox.innerHTML = '';
+
+    const eq = allEquipment[player.id];
+    const canDiscard = isMe && isMyTurn; // сбрасывать можно только свои карты и в свой ход
+    if (eq) {
+      const slotZone = { weapon: inv1, car: inv2, zasada: inv3, casino: inv3 };
+      for (const slot of ['weapon', 'car', 'casino', 'zasada']) {
+        if (eq[slot]) {
+          const zone = slotZone[slot];
+          const wi = WEAPON_INFO[eq[slot].id];
+          // Оружие — с характеристиками: дальность (точное число, без прибавок) и лимит выстрелов
+          if (wi) {
+            const wrap = document.createElement('div');
+            wrap.className = 'te-weapon-wrap';
+            const img = document.createElement('img');
+            img.src = 'img/cards/main/' + eq[slot].id + '.png';
+            img.className = 'te-card';
+            img.draggable = false;
+            const badge = document.createElement('div');
+            badge.className = 'te-weapon-badge';
+            badge.textContent = `🎯${wi.range} 🔫${wi.shots}`;
+            wrap.title = `${eq[slot].name} | Дальность: ${wi.range} | Выстрелов за ход: ${wi.shots}`;
+            wrap.appendChild(img);
+            wrap.appendChild(badge);
+            if (canDiscard) {
+              wrap.classList.add('te-discardable');
+              wrap.title += ' | Клик — сбросить';
+              wrap.addEventListener('click', () => {
+                showConfirm(`Сбросить «${eq[slot].name}» в отбой?`, () => {
+                  socket.emit('discardEquipment', { slot });
+                });
+              });
+            }
+            zone.appendChild(wrap);
+          } else {
+            const img = document.createElement('img');
+            img.src = 'img/cards/main/' + eq[slot].id + '.png';
+            img.className = 'te-card';
+            img.title = eq[slot].name;
+            img.draggable = false;
+            if (canDiscard) {
+              img.classList.add('te-discardable');
+              img.title += ' | Клик — сбросить';
+              img.addEventListener('click', () => {
+                showConfirm(`Сбросить «${eq[slot].name}» в отбой?`, () => {
+                  socket.emit('discardEquipment', { slot });
+                });
+              });
+            }
+            zone.appendChild(img);
+          }
+        }
+      }
+    }
+    const skills = allSkills[player.id] || [];
+    for (const s of skills) {
+      const img = document.createElement('img');
+      img.src = 'img/cards/skills/' + s.id + '.png';
+      img.className = 'te-card te-skill';
+      // Анимация выкладки нового навыка на планшет
+      if (!tabletPrevSkillUids[player.id] || !tabletPrevSkillUids[player.id].includes(s.uid)) {
+        img.classList.add('te-skill-dealt');
+      }
+      img.title = s.name + ' | ' + s.ability;
+      img.draggable = false;
+      skillsBox.appendChild(img);
+    }
+    tabletPrevSkillUids[player.id] = skills.map(s => s.uid);
+  }
+
+  document.getElementById('tabletOverlay').classList.add('active');
+
+  // ВАЖНО: масштабируем планшет после открытия
+  ensureTabletScale();
+}
+
+function updateMyTabletRole() {
+  if (document.getElementById('tabletOverlay').classList.contains('active')) {
+    const name = document.getElementById('tabletName').textContent;
+    const player = gamePlayers.find(p => p.displayName === name);
+    if (player) openTablet(player);
+  }
+}
+
+function closeTablet() {
+  document.getElementById('tabletOverlay').classList.remove('active');
+}
+
+function renderRolesFan(roles) {
+  const fan = document.getElementById('rolesFan');
+  if (!fan) return;
+
+  const existingIds = Array.from(fan.querySelectorAll('.choice-card'))
+    .map(el => el.dataset.cardId);
+
+  if (existingIds.length === 0) {
+    roles.forEach(card => {
+      const div = document.createElement('div');
+      div.className = 'choice-card';
+      div.dataset.cardId = card.id;
+
+      const img = document.createElement('img');
+      img.src = 'img/back-roles.png';
+      img.className = 'card-face';
+      img.draggable = false;
+      div.appendChild(img);
+
+      div.addEventListener('click', () => {
+        if (myRole) return;
+        socket.emit('pickRole', { cardId: card.id });
+      });
+
+      fan.appendChild(div);
+    });
+    return;
+  }
+
+  const stillAvailable = roles.map(c => c.id);
+  fan.querySelectorAll('.choice-card').forEach(el => {
+    const id = el.dataset.cardId;
+    if (!stillAvailable.includes(id) && !el.classList.contains('taken')) {
+      el.classList.add('taken');
+    }
+  });
+}
+
+function renderHearts(playerId) {
+  const stats = playerStats[playerId];
+  if (!stats) return '';
+
+  let html = '';
+  for (let i = 0; i < stats.maxHearts; i++) {
+    if (i < stats.hearts) {
+      html += '<span class="heart">❤️</span>';
+    } else {
+      html += '<span class="heart lost">🖤</span>';
+    }
+  }
+  return html;
+}
+
+// ====================================
+// Диалог защиты «Потратить карту?»
+// ====================================
+let defenseTimerInterval = null;
+
+socket.on('defensePrompt', (data) => {
+  showDefenseDialog(data);
+  if (typeof playSfx === 'function') playSfx('alert', 0.8);
+});
+
+function closeDefenseDialog() {
+  if (defenseTimerInterval) {
+    clearInterval(defenseTimerInterval);
+    defenseTimerInterval = null;
+  }
+  const overlay = document.getElementById('defenseOverlay');
+  if (overlay) overlay.remove();
+}
+
+function sendDefenseResponse(payload) {
+  socket.emit('defenseResponse', payload);
+  closeDefenseDialog();
+}
+
+function showDefenseDialog(data) {
+  closeDefenseDialog(); // на случай, если предыдущий ещё висит
+  removeSelectors();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'defenseOverlay';
+  overlay.className = 'defense-overlay';
+
+  const modal = document.createElement('div');
+  modal.className = 'defense-modal';
+
+  const title = document.createElement('div');
+  title.className = 'defense-title';
+  title.textContent = data.title || 'Потратить карту?';
+  modal.appendChild(title);
+
+  const timerEl = document.createElement('div');
+  timerEl.className = 'defense-timer';
+  modal.appendChild(timerEl);
+
+  const optionsBox = document.createElement('div');
+  optionsBox.className = 'defense-options';
+  modal.appendChild(optionsBox);
+
+  (data.options || []).forEach(opt => {
+    const btn = document.createElement('button');
+    btn.className = 'defense-btn';
+    btn.textContent = opt.label;
+    btn.onclick = () => {
+      if (opt.kind === 'muzykant') {
+        showMuzykantStep(modal, opt);
+      } else {
+        sendDefenseResponse({ option: opt.id });
+      }
+    };
+    optionsBox.appendChild(btn);
+  });
+
+  const passBtn = document.createElement('button');
+  passBtn.className = 'defense-btn defense-pass';
+  passBtn.textContent = 'Пропустить';
+  passBtn.onclick = () => sendDefenseResponse({ pass: true });
+  modal.appendChild(passBtn);
+
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+
+  // Обратный отсчёт
+  let secondsLeft = Math.ceil((data.timeout || 15000) / 1000);
+  timerEl.textContent = `⏱ ${secondsLeft}`;
+  defenseTimerInterval = setInterval(() => {
+    secondsLeft--;
+    if (secondsLeft <= 0) {
+      closeDefenseDialog(); // сервер сам засчитает отказ по таймауту
+      return;
+    }
+    timerEl.textContent = `⏱ ${secondsLeft}`;
+  }, 1000);
+}
+
+// Музыкант: выбрать 2 карты из руки, затем — на кого перевести выстрел
+function showMuzykantStep(modal, opt) {
+  const title = modal.querySelector('.defense-title');
+  const optionsBox = modal.querySelector('.defense-options');
+  optionsBox.innerHTML = '';
+  title.textContent = '🎵 Музыкант: выберите 2 карты для сброса';
+
+  const picked = new Set();
+
+  const cardsBox = document.createElement('div');
+  cardsBox.className = 'defense-cards';
+
+  myHand.forEach(card => {
+    const c = document.createElement('div');
+    c.className = 'defense-card';
+    c.innerHTML = `<img src="img/cards/main/${card.id}.png" alt="${card.name}" draggable="false"><span>${card.name}</span>`;
+    c.onclick = () => {
+      if (picked.has(card.uid)) {
+        picked.delete(card.uid);
+        c.classList.remove('selected');
+      } else if (picked.size < 2) {
+        picked.add(card.uid);
+        c.classList.add('selected');
+      }
+      confirmBtn.disabled = picked.size !== 2;
+    };
+    cardsBox.appendChild(c);
+  });
+  optionsBox.appendChild(cardsBox);
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.className = 'defense-btn';
+  confirmBtn.textContent = 'Далее: выбрать цель';
+  confirmBtn.disabled = true;
+  confirmBtn.onclick = () => showMuzykantTargetStep(modal, opt, Array.from(picked));
+  optionsBox.appendChild(confirmBtn);
+}
+
+function showMuzykantTargetStep(modal, opt, cardUids) {
+  const title = modal.querySelector('.defense-title');
+  const optionsBox = modal.querySelector('.defense-options');
+  optionsBox.innerHTML = '';
+  title.textContent = '🎵 На кого перевести выстрел?';
+
+  (opt.targets || []).forEach(t => {
+    const btn = document.createElement('button');
+    btn.className = 'target-btn';
+    btn.innerHTML = `<img src="${t.avatar}" width="32">${t.name}`;
+    btn.onclick = () => {
+      sendDefenseResponse({ option: 'muzykant', cardUids: cardUids, redirectTo: t.id });
+    };
+    optionsBox.appendChild(btn);
+  });
+}
+
+// ====================================
+// 3D игральный кубик
+// ====================================
+
+// Углы поворота куба для каждой грани (1..6)
+const DICE_ROTATIONS = {
+  1: 'rotateX(0deg) rotateY(0deg)',
+  2: 'rotateX(-90deg) rotateY(0deg)',
+  3: 'rotateX(0deg) rotateY(-90deg)',
+  4: 'rotateX(0deg) rotateY(90deg)',
+  5: 'rotateX(90deg) rotateY(0deg)',
+  6: 'rotateX(0deg) rotateY(180deg)'
+};
+
+function diceFaceHTML(n) {
+  // Точки на грани кубика
+  const dots = {
+    1: [[50, 50]],
+    2: [[28, 28], [72, 72]],
+    3: [[25, 25], [50, 50], [75, 75]],
+    4: [[30, 30], [70, 30], [30, 70], [70, 70]],
+    5: [[28, 28], [72, 28], [50, 50], [28, 72], [72, 72]],
+    6: [[30, 25], [70, 25], [30, 50], [70, 50], [30, 75], [70, 75]]
+  };
+  return (dots[n] || []).map(([x, y]) =>
+    `<span class="dice-dot" style="left:${x}%;top:${y}%"></span>`
+  ).join('');
+}
+
+function buildDiceCube() {
+  const cube = document.createElement('div');
+  cube.className = 'dice-cube';
+  // Порядок граней: front(1) top(2) right(3) left(4) bottom(5) back(6)
+  const faces = [
+    ['front', 1], ['top', 2], ['right', 3],
+    ['left', 4], ['bottom', 5], ['back', 6]
+  ];
+  for (const [cls, n] of faces) {
+    const f = document.createElement('div');
+    f.className = 'dice-face ' + cls;
+    f.innerHTML = diceFaceHTML(n);
+    cube.appendChild(f);
+  }
+  return cube;
+}
+
+let diceOverlayEl = null;
+
+function showDiceRoll(data) {
+  if (!diceOverlayEl) {
+    diceOverlayEl = document.createElement('div');
+    diceOverlayEl.id = 'diceOverlay';
+    diceOverlayEl.className = 'dice-overlay';
+    document.body.appendChild(diceOverlayEl);
+  }
+
+  diceOverlayEl.innerHTML = '';
+
+  const box = document.createElement('div');
+  box.className = 'dice-box';
+
+  const label = document.createElement('div');
+  label.className = 'dice-label';
+  label.textContent = `🎲 ${data.playerName} — ${data.reason}`;
+  box.appendChild(label);
+
+  const stage = document.createElement('div');
+  stage.className = 'dice-stage';
+  box.appendChild(stage);
+
+  const cube = buildDiceCube();
+  stage.appendChild(cube);
+
+  const resultEl = document.createElement('div');
+  resultEl.className = 'dice-result';
+  box.appendChild(resultEl);
+
+  diceOverlayEl.appendChild(box);
+  diceOverlayEl.classList.add('active');
+
+  if (typeof playSfx === 'function') playSfx('dice', 0.9);
+
+  // Фаза 1: быстрое вращение
+  cube.style.transition = 'none';
+  cube.style.transform = 'rotateX(720deg) rotateY(720deg) rotateZ(360deg)';
+  cube.offsetHeight; // reflow
+  cube.style.transition = 'transform 1.6s cubic-bezier(0.15, 0.6, 0.3, 1)';
+  cube.style.transform = DICE_ROTATIONS[data.result];
+
+  // Фаза 2: показать результат
+  setTimeout(() => {
+    resultEl.textContent = data.fortuna
+      ? `Выпало ${data.rolls.join(' и ')} → берёт ${data.result} (Фортуна)`
+      : `Выпало: ${data.result}`;
+    resultEl.classList.add('visible');
+  }, 1650);
+
+  // Скрыть через 3.5 сек
+  setTimeout(() => {
+    diceOverlayEl.classList.remove('active');
+  }, 3600);
+
+  // Клик — закрыть досрочно
+  diceOverlayEl.onclick = () => diceOverlayEl.classList.remove('active');
+}
+
+socket.on('diceRoll', showDiceRoll);

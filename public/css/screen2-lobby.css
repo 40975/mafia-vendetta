@@ -1,0 +1,73 @@
+/* ===== Экран 2: Лобби (после входа) ===== */
+.lobby-screen {
+  display: none;
+}
+
+.user-card {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  background: rgba(20, 20, 40, 0.75);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  padding: 24px 32px;
+  margin-bottom: 40px;
+  justify-content: center;
+}
+
+.user-card img {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 3px solid #d4a843;
+  object-fit: cover;
+}
+
+.user-card .name {
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.user-card .status {
+  color: #4caf50;
+  font-size: 0.85rem;
+}
+
+.lobby-title {
+  font-size: 1.8rem;
+  margin-bottom: 30px;
+  color: #d4a843;
+}
+
+.actions {
+  display: flex;
+  gap: 16px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.action-btn {
+  padding: 20px 32px;
+  background: rgba(20, 20, 40, 0.75);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  color: #f1f1f1;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: all 0.3s;
+  font-family: inherit;
+}
+
+.action-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: #d4a843;
+  transform: translateY(-2px);
+}
+
+.action-btn .emoji {
+  font-size: 2rem;
+  display: block;
+  margin-bottom: 8px;
+}

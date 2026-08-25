@@ -1,0 +1,161 @@
+/* ===== Экран 3: Лобби игры ===== */
+.game-lobby-screen {
+  display: none;
+}
+
+.game-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 30px;
+  gap: 20px;
+}
+
+.room-code {
+  background: rgba(20, 20, 40, 0.75);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(212, 168, 67, 0.4);
+  border-radius: 12px;
+  padding: 14px 24px;
+  font-size: 1.1rem;
+}
+
+.room-code span {
+  color: #d4a843;
+  font-weight: bold;
+  letter-spacing: 3px;
+  margin-left: 8px;
+}
+
+.back-btn {
+  padding: 14px 24px;
+  background: rgba(20, 20, 40, 0.75);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  color: #f1f1f1;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: all 0.3s;
+  font-family: inherit;
+}
+
+.back-btn:hover {
+  border-color: #e63946;
+  color: #e63946;
+}
+
+.players-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+.player-slot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: rgba(20, 20, 40, 0.75);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 16px 20px;
+  min-height: 80px;
+}
+
+.player-slot.empty {
+  border: 2px dashed rgba(255, 255, 255, 0.15);
+  background: rgba(20, 20, 40, 0.4);
+  justify-content: center;
+  color: #666;
+  font-style: italic;
+}
+
+.player-slot img {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2px solid #d4a843;
+  object-fit: cover;
+}
+
+.player-slot .player-name {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.player-slot .slot-number {
+  color: #d4a843;
+  font-weight: bold;
+  font-size: 0.85rem;
+  margin-right: 4px;
+}
+
+/* === Кнопка старта === */
+.start-game-wrap {
+  margin-top: 30px;
+  text-align: center;
+}
+
+.start-btn {
+  padding: 18px 48px;
+  background: linear-gradient(135deg, #d4a843, #b8902f);
+  color: #0a0a1a;
+  border: none;
+  border-radius: 12px;
+  font-size: 1.2rem;
+  font-weight: bold;
+  cursor: pointer;
+  transition: all 0.3s;
+  font-family: inherit;
+  letter-spacing: 1px;
+  box-shadow: 0 4px 20px rgba(212, 168, 67, 0.3);
+}
+
+.start-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 30px rgba(212, 168, 67, 0.5);
+}
+
+.start-btn:disabled {
+  background: rgba(100, 100, 100, 0.4);
+  color: #888;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.start-hint {
+  margin-top: 12px;
+  color: #888;
+  font-size: 0.9rem;
+}
+
+/* Кнопки управления ботами в лобби */
+.bot-controls {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.bot-ctrl-btn {
+  background: rgba(212, 168, 67, 0.12);
+  border: 1px solid #d4a843;
+  border-radius: 8px;
+  color: #f0dcb0;
+  font-size: 0.95rem;
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.bot-ctrl-btn:hover:not(:disabled) {
+  background: rgba(212, 168, 67, 0.3);
+}
+
+.bot-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

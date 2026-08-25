@@ -1,0 +1,64 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Segoe UI', Arial, sans-serif;
+  background: #0a0a1a url('img/fon.png') center/cover no-repeat fixed;
+  color: #f1f1f1;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.container {
+  text-align: center;
+  padding: 40px;
+}
+
+/* ===== Экран 1: Вход ===== */
+.tagline {
+  font-size: 2rem;
+  letter-spacing: 12px;
+  text-shadow: 0 0 50px rgba(230, 57, 70, 0.8);
+  color: #888;
+  margin-bottom: 0px;
+  transform: translateY(-350px);
+}
+
+.discord-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 40px;
+  background: #5865f2;
+  color: white;
+  text-decoration: none;
+  border-radius: 12px;
+  font-size: 1.1rem;
+  font-weight: 600;
+  transition: all 0.3s;
+  box-shadow: 0 4px 20px rgba(88, 101, 242, 0.4);
+}
+
+.discord-btn:hover {
+  background: #4752c4;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 30px rgba(88, 101, 242, 0.5);
+}
+
+.discord-btn svg {
+  width: 24px;
+  height: 24px;
+}
+
+/* ===== Корона хоста (общая) ===== */
+.crown {
+  color: #ffd700;
+  font-size: 1rem;
+  margin-left: 4px;
+  text-shadow: 0 0 8px rgba(255, 215, 0, 0.6);
+}
