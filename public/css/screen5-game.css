@@ -947,44 +947,71 @@ body.action-btns-visible .my-hand {
   left: calc(455px * var(--tablet-scale));
 }
 
-/* Жизни в планшете — левая рейка сердец (5 ячеек) */
-.tablet-hearts {
-  position: absolute;
-  top: calc(15px * var(--tablet-scale));
-  left: calc(40px * var(--tablet-scale));
-  width: calc(96px * var(--tablet-scale));
-  height: calc(515px * var(--tablet-scale));
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  z-index: 3;
-}
-
-.tablet-hearts .heart {
-  font-size: calc(58px * var(--tablet-scale));
-  line-height: 1;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
-}
-
-/* Монеты в планшете — левая рейка монет (3 ячейки) */
+/* Жизни и монеты в планшете — фишки в кругах левой рейки, как в настольной игре.
+   Центр круга: x = 87px, y = --slot-y (в пикселях картинки планшета) */
+.tablet-hearts,
 .tablet-coins {
   position: absolute;
-  top: calc(580px * var(--tablet-scale));
-  left: calc(40px * var(--tablet-scale));
-  width: calc(96px * var(--tablet-scale));
-  height: calc(300px * var(--tablet-scale));
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-around;
+  inset: 0;
+  pointer-events: none;
   z-index: 3;
 }
 
-.tablet-coins .coin {
-  font-size: calc(58px * var(--tablet-scale));
+.token {
+  --token-size: 82px;
+  position: absolute;
+  left: calc((87px - var(--token-size) / 2) * var(--tablet-scale));
+  top: calc((var(--slot-y) * 1px - var(--token-size) / 2) * var(--tablet-scale));
+  width: calc(var(--token-size) * var(--tablet-scale));
+  height: calc(var(--token-size) * var(--tablet-scale));
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+  font-weight: 900;
+  box-shadow:
+    0 calc(4px * var(--tablet-scale)) calc(8px * var(--tablet-scale)) rgba(0, 0, 0, 0.6),
+    inset 0 calc(-5px * var(--tablet-scale)) calc(8px * var(--tablet-scale)) rgba(0, 0, 0, 0.35),
+    inset 0 calc(4px * var(--tablet-scale)) calc(6px * var(--tablet-scale)) rgba(255, 255, 255, 0.35);
+  animation: tokenDrop 0.3s ease backwards;
+}
+
+/* Красная фишка-сердце: глянцевый красный диск с тёмно-красным сердцем */
+.token-heart {
+  background: radial-gradient(circle at 35% 30%, #ff6b6b 0%, #e53935 38%, #b71c1c 75%, #7f0f0f 100%);
+  border: calc(3px * var(--tablet-scale)) solid #8e1414;
+  color: #9d1010;
+  font-size: calc(54px * var(--tablet-scale));
+  text-shadow:
+    0 calc(1px * var(--tablet-scale)) 0 rgba(255, 140, 140, 0.7),
+    0 calc(-1px * var(--tablet-scale)) 0 rgba(60, 0, 0, 0.6);
+}
+
+/* Золотая монета: диск с выпуклым ободком и знаком $ */
+.token-coin {
+  background: radial-gradient(circle at 35% 30%, #fff6c4 0%, #f7d054 30%, #d9a520 65%, #a8740c 100%);
+  border: calc(3px * var(--tablet-scale)) solid #9a6b08;
+  color: #a06f0a;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: calc(50px * var(--tablet-scale));
+  text-shadow:
+    0 calc(1px * var(--tablet-scale)) 0 rgba(255, 245, 200, 0.8),
+    0 calc(-1px * var(--tablet-scale)) 0 rgba(90, 55, 0, 0.5);
+}
+
+/* Внутренний ободок монеты */
+.token-coin::before {
+  content: '';
+  position: absolute;
+  inset: 12%;
+  border-radius: 50%;
+  border: calc(2px * var(--tablet-scale)) solid rgba(150, 100, 10, 0.45);
+}
+
+@keyframes tokenDrop {
+  from { opacity: 0; translate: 0 calc(-14px * var(--tablet-scale)); scale: 1.2; }
+  to   { opacity: 1; translate: 0 0; scale: 1; }
 }
 
 /* Веер персонажей */
@@ -1538,7 +1565,6 @@ body.action-btns-visible .my-hand {
 }
 
 /* Плавная смена сердец */
-.tablet-hearts .heart,
 .phearts .heart,
 .shearts .heart {
   display: inline-block;

@@ -161,6 +161,10 @@ document.addEventListener('DOMContentLoaded', () => {
 // ====================================
 // Масштабирование планшета
 // ====================================
+// Центры кругов под фишки на картинке планшета (gameScreen.png, 1149×912), по оси Y
+const TABLET_HEART_SLOTS = [64, 164, 265, 368, 472];
+const TABLET_COIN_SLOTS = [624, 728, 833];
+
 function updateTabletScale() {
   const wrap = document.querySelector('.tablet-img-wrap');
   const img = document.querySelector('.tablet-img');
@@ -1080,17 +1084,21 @@ function openTablet(player) {
   heartsEl.innerHTML = '';
   coinsEl.innerHTML = '';
 
+  // Фишки как в настольной игре: красные сердца и золотые монеты лежат в кругах
+  // на левой рейке планшета. Потерянное сердце — пустой круг.
   if (stats) {
-    for (let i = 0; i < stats.maxHearts; i++) {
+    for (let i = 0; i < stats.hearts; i++) {
       const heart = document.createElement('span');
-      heart.className = 'heart';
-      heart.textContent = i < stats.hearts ? '❤️' : '🖤';
+      heart.className = 'token token-heart';
+      heart.textContent = '♥';
+      heart.style.setProperty('--slot-y', TABLET_HEART_SLOTS[i]);
       heartsEl.appendChild(heart);
     }
-    for (let i = 0; i < stats.coins; i++) {
+    for (let i = 0; i < Math.min(stats.coins, TABLET_COIN_SLOTS.length); i++) {
       const coin = document.createElement('span');
-      coin.className = 'coin';
-      coin.textContent = '💰';
+      coin.className = 'token token-coin';
+      coin.textContent = '$';
+      coin.style.setProperty('--slot-y', TABLET_COIN_SLOTS[i]);
       coinsEl.appendChild(coin);
     }
   }
