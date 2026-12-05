@@ -433,8 +433,12 @@ function renderGameLayout() {
   if (me) {
     const isHost = me.id === hostId;
     document.getElementById('myAvatar').src = me.avatar;
+    // Сердца и монеты на моей кнопке видны только на телефоне (mobile.css),
+    // где нет колонки игроков справа
+    const myStats = playerStats[me.id];
     document.getElementById('myName').innerHTML =
-      me.displayName + (isHost ? ' <span class="crown">👑</span>' : '');
+      me.displayName + (isHost ? ' <span class="crown">👑</span>' : '') +
+      `<span class="my-stats">${renderHearts(me.id)}${myStats && myStats.coins ? ` 💰${myStats.coins}` : ''}</span>`;
     document.getElementById('myTabletBtn').onclick = () => openTablet(me);
   }
 
@@ -806,6 +810,11 @@ function renderGameLog(log) {
     logEl = document.createElement('div');
     logEl.id = 'gameLog';
     logEl.className = 'game-log';
+    // На телефоне лог свёрнут в одну строку — тап раскрывает/сворачивает
+    logEl.addEventListener('click', () => {
+      logEl.classList.toggle('expanded');
+      logEl.scrollTop = logEl.scrollHeight; // в свёрнутом виде видна последняя запись
+    });
     document.querySelector('.game-screen').appendChild(logEl);
   }
 
@@ -1599,9 +1608,8 @@ socket.on('diceRoll', showDiceRoll);
 // ====================================
 // Картинки карт — фото, их текст в мелком размере не читается.
 // Наводим на любую карту (рука, стол, планшет) — рядом показывается крупная копия.
+// На телефоне и планшете — долгое нажатие на карту, крупная копия по центру экрана.
 (function setupCardZoom() {
-  if (!window.matchMedia('(hover: hover)').matches) return;
-
   const zoom = document.createElement('div');
   zoom.className = 'card-zoom';
   zoom.innerHTML = '<img alt=""><div class="card-zoom-name"></div>';
@@ -1609,6 +1617,7 @@ socket.on('diceRoll', showDiceRoll);
   const zoomImg = zoom.querySelector('img');
   const zoomName = zoom.querySelector('.card-zoom-name');
   let currentImg = null;
+  let centered = false; // показ по центру экрана (сенсорный режим)
 
   // Карта = картинка из img/cards/, кроме рубашек
   function cardImgFrom(target) {
@@ -1620,9 +1629,14 @@ socket.on('diceRoll', showDiceRoll);
   }
 
   function place(img) {
-    const r = img.getBoundingClientRect();
     const w = zoom.offsetWidth;
     const h = zoom.offsetHeight;
+    if (centered) {
+      zoom.style.left = Math.max(8, (window.innerWidth - w) / 2) + 'px';
+      zoom.style.top = Math.max(8, (window.innerHeight - h) / 2) + 'px';
+      return;
+    }
+    const r = img.getBoundingClientRect();
     const gap = 14;
     // Справа от карты, если влезает, иначе слева; сверху — если карта в нижней части экрана
     let left = r.right + gap;
@@ -1653,11 +1667,70 @@ socket.on('diceRoll', showDiceRoll);
     zoom.classList.remove('visible');
   }
 
-  document.addEventListener('mouseover', (e) => {
+  if (window.matchMedia('(hover: hover)').matches) {
+    document.addEventListener('mouseover', (e) => {
+      if (centered) return;
+      const img = cardImgFrom(e.target);
+      if (img) { if (img !== currentImg) show(img); }
+      else if (currentImg) hide();
+    });
+    document.addEventListener('mousedown', () => { if (!centered) hide(); });
+  }
+  window.addEventListener('scroll', () => { if (!centered) hide(); }, true);
+
+  // --- Сенсорный экран: долгое нажатие (0.45 с) показывает карту, отпустил — скрылась ---
+  let pressTimer = null;
+  let startX = 0, startY = 0;
+  let suppressClick = false;
+
+  function cancelPress() {
+    clearTimeout(pressTimer);
+    pressTimer = null;
+  }
+
+  document.addEventListener('touchstart', (e) => {
     const img = cardImgFrom(e.target);
-    if (img) { if (img !== currentImg) show(img); }
-    else if (currentImg) hide();
+    if (!img || e.touches.length !== 1) return;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    cancelPress();
+    pressTimer = setTimeout(() => {
+      pressTimer = null;
+      centered = true;
+      suppressClick = true; // это был просмотр, а не тап по карте
+      show(img);
+      if (navigator.vibrate) navigator.vibrate(15);
+    }, 450);
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (e) => {
+    if (!pressTimer) return;
+    const t = e.touches[0];
+    if (Math.abs(t.clientX - startX) > 10 || Math.abs(t.clientY - startY) > 10) cancelPress();
+  }, { passive: true });
+
+  function endTouch() {
+    cancelPress();
+    if (centered) {
+      centered = false;
+      hide();
+      // Не все браузеры шлют click после долгого нажатия — не глушим следующий настоящий тап
+      setTimeout(() => { suppressClick = false; }, 400);
+    }
+  }
+  document.addEventListener('touchend', endTouch);
+  document.addEventListener('touchcancel', endTouch);
+
+  // После долгого нажатия браузер всё равно шлёт click — гасим его, чтобы карта не разыгралась
+  document.addEventListener('click', (e) => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+
+  // Без системного меню «Сохранить картинку» на долгом нажатии
+  document.addEventListener('contextmenu', (e) => {
+    if (cardImgFrom(e.target)) e.preventDefault();
   });
-  document.addEventListener('mousedown', hide);
-  window.addEventListener('scroll', hide, true);
 })();
