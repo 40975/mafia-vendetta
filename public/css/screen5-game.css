@@ -108,22 +108,33 @@
 }
 
 /* === Места игроков === */
+/* Радиусы круга стола: отступ от краёв поля до центров мест */
+.center-area {
+  --ring-pad-x: 72px;
+  --ring-pad-y: 78px;
+}
+
+/* Сам круг стола — проходит через центры мест игроков */
+.seat-ring {
+  position: absolute;
+  inset: var(--ring-pad-y) var(--ring-pad-x);
+  border: 2px dashed rgba(212, 168, 67, 0.18);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Место игрока: центр на эллипсе, --seat-x/--seat-y = cos/sin угла (из main.js) */
 .seat {
   position: absolute;
   display: none;
   z-index: 5;
+  left: calc(50% + (50% - var(--ring-pad-x)) * var(--seat-x, 0));
+  top: calc(50% + (50% - var(--ring-pad-y)) * var(--seat-y, 0));
+  transform: translate(-50%, -50%);
 }
 
 .seat.active { display: block; }
-
-/* Ровный круг: верх, верхние углы, середины боков, нижние углы */
-.seat-top          { top: 12px;  left: 50%;  transform: translateX(-50%); }
-.seat-top-left     { top: 10%;   left: 13%; }
-.seat-top-right    { top: 10%;   right: 13%; }
-.seat-left         { top: 50%;   left: 12px;  transform: translateY(-50%); }
-.seat-right        { top: 50%;   right: 12px; transform: translateY(-50%); }
-.seat-bottom-left  { bottom: 10%; left: 13%; }
-.seat-bottom-right { bottom: 10%; right: 13%; }
 
 .seat-card {
   display: flex;
@@ -399,8 +410,8 @@ body.action-btns-visible .my-hand {
 }
 
 .hand-card {
-  width: 86px;
-  height: 134px;
+  width: 100px;
+  height: 150px;
   border-radius: 10px;
   overflow: hidden;
   cursor: pointer;
@@ -423,14 +434,46 @@ body.action-btns-visible .my-hand {
   bottom: 0;
   left: 0;
   right: 0;
-  background: rgba(0, 0, 0, 0.82);
-  color: #f1f1f1;
-  font-size: 0.6rem;
-  padding: 3px 4px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.95) 70%, rgba(0, 0, 0, 0.6));
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.15;
+  padding: 5px 4px 4px;
   text-align: center;
-  white-space: nowrap;
+  text-shadow: 0 1px 2px #000;
+  overflow-wrap: anywhere;
+}
+
+/* Увеличенный просмотр карты при наведении — чтобы читался текст на карте */
+.card-zoom {
+  position: fixed;
+  z-index: 20000;
+  width: 300px;
+  pointer-events: none;
+  border-radius: 14px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  background: #0a0a1a;
+  border: 2px solid #d4a843;
+  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.8);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.card-zoom.visible { opacity: 1; }
+
+.card-zoom img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.card-zoom .card-zoom-name {
+  padding: 8px 10px;
+  text-align: center;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #d4a843;
   letter-spacing: 0.5px;
 }
 
@@ -1367,7 +1410,7 @@ body.action-btns-visible .my-hand {
 }
 
 .defense-card {
-  width: 62px;
+  width: 80px;
   border: 2px solid transparent;
   border-radius: 8px;
   padding: 3px;
@@ -1383,10 +1426,13 @@ body.action-btns-visible .my-hand {
 }
 
 .defense-card span {
-  font-size: 10px;
-  color: #d8c8a8;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #f1e6cc;
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
+  text-align: center;
 }
 
 .defense-card:hover {

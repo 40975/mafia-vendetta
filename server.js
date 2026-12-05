@@ -78,6 +78,7 @@ function addCoins(stats, amount) {
   return stats.coins - before;
 }
 const DEFENSE_TIMEOUT = 15000; // время на решение «потратить карту?»
+const DISCARD_TIMEOUT = 30000; // время на выбор лишних карт для сброса в конце хода
 
 const ROLE_NAMES = { sheriff: 'Шериф', mafia: 'Мафия', detective: 'Детектив', renegade: 'Отступник' };
 
@@ -397,6 +398,17 @@ io.on('connection', (socket) => {
     endTurn(code);
   });
 
+  // Игрок выбрал, какие лишние карты сбросить в конце хода
+  socket.on('discardChoice', ({ uids } = {}) => {
+    const code = socket.data.roomCode;
+    const user = socket.data.user;
+    if (!code || !rooms[code] || !user) return;
+
+    const room = rooms[code];
+    if (!room.pendingDiscard || room.pendingDiscard.playerId !== user.id) return;
+    resolveDiscard(code, Array.isArray(uids) ? uids : null);
+  });
+
   // Сброс карты инвентаря с планшета (только в свой ход)
   socket.on('discardEquipment', ({ slot }) => {
     const code = socket.data.roomCode;
@@ -405,7 +417,7 @@ io.on('connection', (socket) => {
 
     const room = rooms[code];
     if (!room.gameStarted || room.gameOver) return;
-    if (room.pendingDefense) return;
+    if (room.pendingDefense || room.pendingDiscard) return;
     if (!room.players[room.turnIndex] || room.players[room.turnIndex].id !== user.id) return;
     if (!['weapon', 'car', 'casino', 'zasada'].includes(slot)) return;
 
@@ -471,7 +483,9 @@ function leaveCurrentRoom(socket) {
       handleDeath(code, user.id, null);
       io.to(code).emit('statsUpdate', { playerStats: room.playerStats });
       // Если был его ход — передаём дальше
-      if (room.players[room.turnIndex] && room.players[room.turnIndex].id === user.id) {
+      if (room.pendingDiscard && room.pendingDiscard.playerId === user.id) {
+        resolveDiscard(code, null);
+      } else if (room.players[room.turnIndex] && room.players[room.turnIndex].id === user.id) {
         endTurn(code);
       } else {
         checkWinCondition(code);
@@ -785,6 +799,8 @@ function startGameLoop(code) {
   room.currentPhase = 'draw';
   room.gameOver = false;
   room.pendingDefense = null;
+  if (room.pendingDiscard) clearTimeout(room.pendingDiscard.timeout);
+  room.pendingDiscard = null;
 
   // Начальная раздача: шериф 5, остальные 4
   for (const p of room.players) {
@@ -1036,6 +1052,7 @@ function endTurn(code) {
   const room = rooms[code];
   if (!room || room.gameOver) return;
   if (room.pendingDefense) return; // нельзя завершить ход во время выбора защиты
+  if (room.pendingDiscard) return; // уже ждём, какие карты игрок сбросит
   const player = room.players[room.turnIndex];
 
   // Тони Лис: не сыграл ни одной карты — +2 карты
@@ -1045,14 +1062,72 @@ function endTurn(code) {
     addToLog(code, `${player.displayName} (Тони Лис) не сыграл ни карты и берёт ещё 2`);
   }
 
-  // Лимит руки по правилам: не больше карт, чем осталось сердец
+  // Лимит руки по правилам: не больше карт, чем осталось сердец.
+  // Лишние карты игрок выбирает сам; боты и игроки офлайн сбрасывают автоматически.
   const hand = room.playerHands[player.id];
   const handLimit = Math.max(1, room.playerStats[player.id].hearts);
-  if (hand.length > handLimit) {
-    const toDiscard = hand.splice(handLimit);
-    room.discardPile.push(...toDiscard);
-    addToLog(code, `${player.displayName} сбрасывает лишние карты (лимит = ${handLimit}, по числу сердец)`);
+  const excess = hand.length - handLimit;
+  const socketId = getSocketIdByUserId(player.id, code);
+  if (excess > 0 && !player.isBot && socketId && room.playerStats[player.id].hearts > 0) {
+    room.currentPhase = 'discard';
+    room.pendingDiscard = {
+      playerId: player.id,
+      count: excess,
+      timeout: setTimeout(() => resolveDiscard(code, null), DISCARD_TIMEOUT)
+    };
+    io.to(socketId).emit('discardPrompt', {
+      count: excess,
+      limit: handLimit,
+      hand: hand,
+      timeout: DISCARD_TIMEOUT
+    });
+    return;
   }
+
+  if (excess > 0) discardExcess(code, player, null);
+  finishTurn(code);
+}
+
+// Сбросить лишние карты: выбранные игроком (uids) или, если выбора нет, последние в руке
+function discardExcess(code, player, uids) {
+  const room = rooms[code];
+  const hand = room.playerHands[player.id];
+  const handLimit = Math.max(1, room.playerStats[player.id].hearts);
+  const excess = hand.length - handLimit;
+  if (excess <= 0) return;
+
+  let toDiscard;
+  const valid = Array.isArray(uids) && uids.length === excess &&
+    new Set(uids).size === excess && uids.every(uid => hand.some(c => c.uid === uid));
+  if (valid) {
+    toDiscard = hand.filter(c => uids.includes(c.uid));
+    room.playerHands[player.id] = hand.filter(c => !uids.includes(c.uid));
+  } else {
+    toDiscard = hand.splice(handLimit);
+  }
+  room.discardPile.push(...toDiscard);
+  addToLog(code, `${player.displayName} сбрасывает лишние карты: ${toDiscard.map(c => c.name).join(', ')} (лимит = ${handLimit}, по числу сердец)`);
+}
+
+// Игрок выбрал карты для сброса (uids) или вышло время / игрок ушёл (null)
+function resolveDiscard(code, uids) {
+  const room = rooms[code];
+  if (!room || !room.pendingDiscard) return;
+  const pending = room.pendingDiscard;
+  clearTimeout(pending.timeout);
+  room.pendingDiscard = null;
+  if (room.gameOver) return;
+
+  const player = room.players.find(p => p.id === pending.playerId);
+  if (!uids) addToLog(code, `${player.displayName} не выбрал карты — лишние сброшены автоматически`);
+  discardExcess(code, player, uids);
+  finishTurn(code);
+}
+
+// Передать ход следующему игроку
+function finishTurn(code) {
+  const room = rooms[code];
+  const player = room.players[room.turnIndex];
 
   sendHand(code, player.id);
   broadcastHandsCount(code);
@@ -1092,12 +1167,12 @@ function checkWinCondition(code) {
   const hasMafia = aliveRoles.includes('mafia');
   const hasRenegade = aliveRoles.includes('renegade');
 
-  // Шериф выбыл + жива хоть одна мафия → мафия победила сразу
-  if (!hasSheriff && hasMafia) {
+  // По правилам мафия побеждает, когда выбыли и шериф, и детектив(ы)
+  if (!hasSheriff && !hasDetective && hasMafia) {
     room.gameOver = true;
     io.to(code).emit('gameEnded', {
       winner: alive.filter(p => room.playerRoles[p.id]?.type === 'mafia'),
-      message: 'Шериф выбыл из игры — Мафия победила!'
+      message: 'Шериф и детектив выбыли из игры — Мафия победила!'
     });
     return true;
   }
@@ -2045,6 +2120,7 @@ function buySkillFor(code, playerId, skillUid) {
   if (!room.players[room.turnIndex] || room.players[room.turnIndex].id !== playerId) {
     return { ok: false, error: 'Покупать навыки можно только в свой ход' };
   }
+  if (room.pendingDiscard) return { ok: false, error: 'Сначала выберите карты для сброса' };
 
   const stats = room.playerStats[playerId];
   if (stats.coins < SKILL_COST) {
@@ -2140,6 +2216,7 @@ function buyHeartFor(code, playerId) {
   if (!room.players[room.turnIndex] || room.players[room.turnIndex].id !== playerId) {
     return { ok: false, error: 'Обменивать монеты можно только в свой ход' };
   }
+  if (room.pendingDiscard) return { ok: false, error: 'Сначала выберите карты для сброса' };
 
   const stats = room.playerStats[playerId];
   if (stats.coins < SKILL_COST) {

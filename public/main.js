@@ -423,7 +423,12 @@ socket.on('roleRevealed', (data) => {
 function renderGameLayout() {
   if (!currentUser) return;
   const me = gamePlayers.find(p => p.id === currentUser.id);
-  const others = gamePlayers.filter(p => p.id !== currentUser.id);
+  // Порядок за столом = порядок ходов на сервере (room.players по кругу).
+  // Поворачиваем список так, чтобы после меня шёл тот, кто ходит следующим.
+  const myIndex = gamePlayers.findIndex(p => p.id === currentUser.id);
+  const others = myIndex >= 0
+    ? [...gamePlayers.slice(myIndex + 1), ...gamePlayers.slice(0, myIndex)]
+    : gamePlayers.slice();
 
   if (me) {
     const isHost = me.id === hostId;
@@ -433,29 +438,23 @@ function renderGameLayout() {
     document.getElementById('myTabletBtn').onclick = () => openTablet(me);
   }
 
-  // Сидячий порядок совпадает с ходом по часовой стрелке:
-  // сервер идёт room.players снизу вверх (я → левый → верхний → правый),
-  // значит следующий за мной сидит слева, дальше — сверху слева и т.д.
-  const seatOrder = [
-    'seat-left',
-    'seat-top-left', 'seat-top',
-    'seat-top-right', 'seat-right',
-    'seat-bottom-right', 'seat-bottom-left'
-  ];
+  // Ровный круг: я внизу (моя кнопка под столом), остальные — через равные углы
+  // по часовой стрелке в порядке ходов: снизу → слева → сверху → справа.
+  const centerArea = document.querySelector('.center-area');
+  centerArea.querySelectorAll('.seat').forEach(s => s.remove());
 
-  document.querySelectorAll('.seat').forEach(s => {
-    s.classList.remove('active');
-    s.innerHTML = '';
-  });
-
+  const total = others.length + 1;
   others.forEach((p, i) => {
-    if (i >= seatOrder.length) return;
-    const seatEl = document.querySelector('.' + seatOrder[i]);
-    if (!seatEl) return;
+    // Угол в экранных координатах (y вниз): 90° — низ, 180° — лево, 270° — верх
+    const angle = (90 + (i + 1) * 360 / total) * Math.PI / 180;
+    const seatEl = document.createElement('div');
+    seatEl.className = 'seat active';
+    seatEl.style.setProperty('--seat-x', Math.cos(angle).toFixed(4));
+    seatEl.style.setProperty('--seat-y', Math.sin(angle).toFixed(4));
+    centerArea.appendChild(seatEl);
 
     const isHost = p.id === hostId;
     const dead = playerStats[p.id] && playerStats[p.id].hearts <= 0;
-    seatEl.classList.add('active');
     seatEl.innerHTML = `
     <div class="seat-card${dead ? ' dead' : ''}" data-player-id="${p.id}">
       <img src="${p.avatar}" alt="">
@@ -471,8 +470,11 @@ function renderGameLayout() {
   const side = document.getElementById('playersSide');
   side.innerHTML = '';
 
-  // Полный список: сначала все игроки, включая меня (я — первой/первым и подсвечен)
-  const allOrdered = me ? [me, ...others] : others;
+  // Полный список в порядке ходов: начиная с шерифа и дальше по часовой стрелке
+  // (пока шериф не известен — начиная с меня). Я подсвечен.
+  const sheriffIndex = gamePlayers.findIndex(p => isSheriff(p.id));
+  const startIndex = sheriffIndex >= 0 ? sheriffIndex : Math.max(myIndex, 0);
+  const allOrdered = [...gamePlayers.slice(startIndex), ...gamePlayers.slice(0, startIndex)];
   allOrdered.forEach(p => {
     const isHost = p.id === hostId;
     const isMeCard = currentUser && p.id === currentUser.id;
@@ -1384,6 +1386,107 @@ function showMuzykantTargetStep(modal, opt, cardUids) {
 }
 
 // ====================================
+// Конец хода: выбор лишних карт для сброса (лимит руки = числу сердец)
+// ====================================
+let discardTimerInterval = null;
+
+function closeDiscardDialog() {
+  if (discardTimerInterval) {
+    clearInterval(discardTimerInterval);
+    discardTimerInterval = null;
+  }
+  const overlay = document.getElementById('discardOverlay');
+  if (overlay) overlay.remove();
+}
+
+socket.on('discardPrompt', (data) => {
+  closeDiscardDialog();
+  removeSelectors();
+  if (typeof playSfx === 'function') playSfx('alert', 0.8);
+
+  const count = data.count;
+  const picked = new Set();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'discardOverlay';
+  overlay.className = 'defense-overlay';
+
+  const modal = document.createElement('div');
+  modal.className = 'defense-modal';
+
+  const title = document.createElement('div');
+  title.className = 'defense-title';
+  title.textContent = `🃏 Сбросьте карт: ${count}`;
+  modal.appendChild(title);
+
+  const hint = document.createElement('div');
+  hint.className = 'defense-timer';
+  hint.textContent = `В руке может остаться не больше карт, чем сердец (${data.limit})`;
+  modal.appendChild(hint);
+
+  const timerEl = document.createElement('div');
+  timerEl.className = 'defense-timer';
+  modal.appendChild(timerEl);
+
+  const cardsBox = document.createElement('div');
+  cardsBox.className = 'defense-cards';
+  modal.appendChild(cardsBox);
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.className = 'defense-btn';
+  confirmBtn.disabled = true;
+
+  const updateConfirm = () => {
+    confirmBtn.disabled = picked.size !== count;
+    confirmBtn.textContent = `Сбросить (${picked.size}/${count})`;
+  };
+
+  (data.hand || []).forEach(card => {
+    const c = document.createElement('div');
+    c.className = 'defense-card';
+    c.innerHTML = `<img src="img/cards/main/${card.id}.png" alt="${card.name}" draggable="false"><span>${card.name}</span>`;
+    c.onclick = () => {
+      if (picked.has(card.uid)) {
+        picked.delete(card.uid);
+        c.classList.remove('selected');
+      } else if (picked.size < count) {
+        picked.add(card.uid);
+        c.classList.add('selected');
+      }
+      updateConfirm();
+    };
+    cardsBox.appendChild(c);
+  });
+
+  confirmBtn.onclick = () => {
+    if (picked.size !== count) return;
+    socket.emit('discardChoice', { uids: Array.from(picked) });
+    closeDiscardDialog();
+  };
+  updateConfirm();
+  modal.appendChild(confirmBtn);
+
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+
+  // Обратный отсчёт: по таймауту сервер сбросит лишние карты сам
+  let secondsLeft = Math.ceil((data.timeout || 30000) / 1000);
+  timerEl.textContent = `⏱ ${secondsLeft}`;
+  discardTimerInterval = setInterval(() => {
+    secondsLeft--;
+    if (secondsLeft <= 0) {
+      closeDiscardDialog();
+      return;
+    }
+    timerEl.textContent = `⏱ ${secondsLeft}`;
+  }, 1000);
+});
+
+// Ход перешёл дальше — окно выбора сброса больше не нужно
+socket.on('turnStarted', closeDiscardDialog);
+socket.on('gameEnded', closeDiscardDialog);
+
+// ====================================
 // 3D игральный кубик
 // ====================================
 
@@ -1490,3 +1593,71 @@ function showDiceRoll(data) {
 }
 
 socket.on('diceRoll', showDiceRoll);
+
+// ====================================
+// Увеличенный просмотр карты при наведении
+// ====================================
+// Картинки карт — фото, их текст в мелком размере не читается.
+// Наводим на любую карту (рука, стол, планшет) — рядом показывается крупная копия.
+(function setupCardZoom() {
+  if (!window.matchMedia('(hover: hover)').matches) return;
+
+  const zoom = document.createElement('div');
+  zoom.className = 'card-zoom';
+  zoom.innerHTML = '<img alt=""><div class="card-zoom-name"></div>';
+  document.body.appendChild(zoom);
+  const zoomImg = zoom.querySelector('img');
+  const zoomName = zoom.querySelector('.card-zoom-name');
+  let currentImg = null;
+
+  // Карта = картинка из img/cards/, кроме рубашек
+  function cardImgFrom(target) {
+    const img = target.closest('img') || target.closest('.hand-card')?.querySelector('img');
+    if (!img) return null;
+    const src = img.getAttribute('src') || '';
+    if (!src.includes('img/cards/') || /back[^/]*\.png$/.test(src)) return null;
+    return img;
+  }
+
+  function place(img) {
+    const r = img.getBoundingClientRect();
+    const w = zoom.offsetWidth;
+    const h = zoom.offsetHeight;
+    const gap = 14;
+    // Справа от карты, если влезает, иначе слева; сверху — если карта в нижней части экрана
+    let left = r.right + gap;
+    if (left + w > window.innerWidth - 8) left = r.left - gap - w;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    let top = r.top + r.height / 2 - h / 2;
+    if (r.top > window.innerHeight * 0.55) top = r.top - h - gap;
+    top = Math.max(8, Math.min(top, window.innerHeight - h - 8));
+    zoom.style.left = left + 'px';
+    zoom.style.top = top + 'px';
+  }
+
+  function show(img) {
+    currentImg = img;
+    const name = img.alt || img.closest('.hand-card')?.querySelector('.card-name')?.textContent || '';
+    zoomName.textContent = name;
+    zoomName.style.display = name ? '' : 'none';
+    if (zoomImg.getAttribute('src') !== img.getAttribute('src')) {
+      zoomImg.onload = () => { if (currentImg === img) place(img); };
+      zoomImg.src = img.getAttribute('src');
+    }
+    zoom.classList.add('visible');
+    place(img);
+  }
+
+  function hide() {
+    currentImg = null;
+    zoom.classList.remove('visible');
+  }
+
+  document.addEventListener('mouseover', (e) => {
+    const img = cardImgFrom(e.target);
+    if (img) { if (img !== currentImg) show(img); }
+    else if (currentImg) hide();
+  });
+  document.addEventListener('mousedown', hide);
+  window.addEventListener('scroll', hide, true);
+})();
