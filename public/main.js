@@ -161,9 +161,10 @@ document.addEventListener('DOMContentLoaded', () => {
 // ====================================
 // Масштабирование планшета
 // ====================================
-// Центры кругов под фишки на картинке планшета (gameScreen.png, 1149×912), по оси Y
-const TABLET_HEART_SLOTS = [64, 164, 265, 368, 472];
-const TABLET_COIN_SLOTS = [624, 728, 833];
+// Центры кругов под фишки на картинке планшета (gameScreen.png, 1149×912), по оси Y.
+// Измерены подгонкой окружности по краю каждого круга; центр по X — 87.1, радиус — 47.4
+const TABLET_HEART_SLOTS = [61.9, 162.6, 264.4, 368.3, 472.0];
+const TABLET_COIN_SLOTS = [623.4, 727.6, 832.9];
 
 function updateTabletScale() {
   const wrap = document.querySelector('.tablet-img-wrap');
