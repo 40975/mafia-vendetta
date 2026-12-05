@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <!-- Фишка монеты как в коробке игры: коричнево-оранжевый диск, светлое кольцо у края, бледно-жёлтый $ -->
-  <circle cx="50" cy="50" r="49" fill="#ecbf8c"/>
-  <circle cx="50" cy="50" r="45.5" fill="#bd6624"/>
-  <circle cx="50" cy="50" r="37" fill="none" stroke="#e0934a" stroke-width="2.5"/>
-  <text x="50" y="53" text-anchor="middle" dominant-baseline="central"
-        font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="56"
-        fill="#f1d57a">$</text>
+  <!-- Фишка монеты по листу фишек из коробки: рыжий диск, тонкое светлое кольцо, жёлто-оранжевый $ -->
+  <circle cx="50" cy="50" r="49" fill="#c5803e"/>
+  <circle cx="50" cy="50" r="45" fill="none" stroke="#e8a964" stroke-width="2.2"/>
+  <circle cx="50" cy="50" r="38" fill="#c07734"/>
+  <text x="50" y="52" text-anchor="middle" dominant-baseline="central"
+        font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="54"
+        fill="#fdbc66">$</text>
 </svg>
