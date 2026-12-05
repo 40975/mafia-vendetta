@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- Фишка монеты: плоский оранжево-золотой диск со светлым знаком $ (как в настольной игре) -->
+  <circle cx="50" cy="50" r="49" fill="#a8640f"/>
+  <circle cx="50" cy="50" r="45" fill="#df8f22"/>
+  <circle cx="50" cy="50" r="38" fill="none" stroke="#c97c18" stroke-width="2"/>
+  <text x="50" y="52" text-anchor="middle" dominant-baseline="central"
+        font-family="Arial Black, Arial, Helvetica, sans-serif" font-weight="900" font-size="58"
+        fill="#f7e4a6">$</text>
+</svg>

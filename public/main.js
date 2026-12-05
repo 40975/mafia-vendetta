@@ -1090,14 +1090,12 @@ function openTablet(player) {
     for (let i = 0; i < stats.hearts; i++) {
       const heart = document.createElement('span');
       heart.className = 'token token-heart';
-      heart.textContent = '♥';
       heart.style.setProperty('--slot-y', TABLET_HEART_SLOTS[i]);
       heartsEl.appendChild(heart);
     }
     for (let i = 0; i < Math.min(stats.coins, TABLET_COIN_SLOTS.length); i++) {
       const coin = document.createElement('span');
       coin.className = 'token token-coin';
-      coin.textContent = '$';
       coin.style.setProperty('--slot-y', TABLET_COIN_SLOTS[i]);
       coinsEl.appendChild(coin);
     }
