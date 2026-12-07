@@ -80,7 +80,8 @@ function addCoins(stats, amount) {
 const DEFENSE_TIMEOUT = 15000; // время на решение «потратить карту?»
 const DISCARD_TIMEOUT = 30000; // время на выбор лишних карт для сброса в конце хода
 const DICE_TIMEOUT = 15000;    // время, чтобы бросить кубик самому (потом бросится автоматически)
-const DICE_ANIM_MS = 2400;     // сколько крутится кубик и виден результат, прежде чем игра продолжится
+const DICE_ANIM_MS = 3200;     // кубик катится по полю ~2.1 с, потом результат виден, прежде чем игра продолжится
+const DICE_MAX_SPEED = 3.5;    // предел скорости броска (в долях экрана в секунду)
 const BOT_DICE_DELAY = 900;    // пауза перед броском бота
 
 const ROLE_NAMES = { sheriff: 'Шериф', mafia: 'Мафия', detective: 'Детектив', renegade: 'Отступник' };
@@ -401,14 +402,14 @@ io.on('connection', (socket) => {
     endTurn(code);
   });
 
-  // Игрок бросает кубик сам — по кнопке на своём экране
-  socket.on('throwDice', () => {
+  // Игрок сам швырнул кубик по полю: откуда и с какой скоростью
+  socket.on('throwDice', (throwData) => {
     const code = socket.data.roomCode;
     const user = socket.data.user;
     if (!code || !rooms[code] || !user) return;
 
     const pending = rooms[code].pendingDice;
-    if (pending && pending.playerId === user.id) pending.roll();
+    if (pending && pending.playerId === user.id) pending.roll(throwData || null);
   });
 
   // Игрок выбрал, какие лишние карты сбросить в конце хода
@@ -490,7 +491,7 @@ function leaveCurrentRoom(socket) {
 
   // Если игрок сейчас должен бросить кубик — кубик бросается за него, иначе цепочка зависнет
   if (room.pendingDice && room.pendingDice.playerId === user.id) {
-    room.pendingDice.roll();
+    room.pendingDice.roll(null);
   }
 
   if (room.gameStarted && !room.gameOver) {
@@ -901,9 +902,42 @@ function roomBusy(room) {
   return !!(room.pendingDefense || room.pendingDiscard || room.pendingDice);
 }
 
+// Бросок с поля: откуда и с какой скоростью летит кубик — в долях экрана (0..1),
+// чтобы у игроков с разными экранами он летел одинаково
+function sanitizeThrow(t) {
+  const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  let vx = num(t && t.vx, 0);
+  let vy = num(t && t.vy, 0);
+  const speed = Math.hypot(vx, vy);
+  if (speed > DICE_MAX_SPEED) { vx *= DICE_MAX_SPEED / speed; vy *= DICE_MAX_SPEED / speed; }
+  return {
+    x: clamp(num(t && t.x, 0.5), 0.05, 0.95),
+    y: clamp(num(t && t.y, 0.5), 0.05, 0.95),
+    vx, vy,
+    spin: clamp(num(t && t.spin, 0), -1, 1)
+  };
+}
+
+// Бросок бота или автоброс: с края поля в сторону центра, со случайной силой
+function randomThrow() {
+  const fromLeft = Math.random() < 0.5;
+  const x = fromLeft ? 0.15 : 0.85;
+  const y = 0.3 + Math.random() * 0.4;
+  const angle = (Math.random() - 0.5) * 1.2;
+  const speed = 1.6 + Math.random() * 1.6;
+  const dir = fromLeft ? 1 : -1;
+  return sanitizeThrow({
+    x, y,
+    vx: dir * speed * Math.cos(angle),
+    vy: speed * Math.sin(angle),
+    spin: Math.random() * 2 - 1
+  });
+}
+
 // Бросок кубика с учётом навыка «Фортуна» (два броска, лучший результат).
-// Живой игрок бросает сам — у него на экране кнопка; бот и игрок офлайн бросают автоматически.
-// Все игроки видят ожидание и 3D-бросок. Промис отдаёт результат, когда анимация у всех закончилась.
+// Живой игрок сам хватает кубик на поле и швыряет его; бот и игрок офлайн бросают автоматически.
+// Все игроки видят, как кубик катится по полю. Промис отдаёт результат, когда кубик у всех лёг.
 function rollDice(code, playerId, reason) {
   return new Promise((resolve) => {
     const room = rooms[code];
@@ -913,10 +947,11 @@ function rollDice(code, playerId, reason) {
     const auto = !player || player.isBot || !getSocketIdByUserId(playerId, code);
 
     let rolled = false;
-    const doRoll = () => {
+    const doRoll = (throwData) => {
       if (rolled) return;
       rolled = true;
       clearTimeout(pending.timeout);
+      const toss = throwData ? sanitizeThrow(throwData) : randomThrow();
 
       const rolls = [d6()];
       if (hasSkill(room, playerId, 'fortuna')) {
@@ -932,17 +967,17 @@ function rollDice(code, playerId, reason) {
         hint: DICE_HINTS[reason] || '',
         rolls,
         result: best,
-        fortuna: rolls.length > 1
+        fortuna: rolls.length > 1,
+        toss
       });
 
-      if (rolls.length > 1) {
-        addToLog(code, `🎲 ${name} (${reason}): выпало ${rolls.join(' и ')} → берёт ${best} (Фортуна)`);
-      } else {
-        addToLog(code, `🎲 ${name} (${reason}): выпало ${best}`);
-      }
-
-      // Следствие броска наступает, когда все увидели, что выпало
+      // В лог и в игру результат попадает, когда кубик у всех докатился и лёг
       setTimeout(() => {
+        if (rolls.length > 1) {
+          addToLog(code, `🎲 ${name} (${reason}): выпало ${rolls.join(' и ')} → берёт ${best} (Фортуна)`);
+        } else {
+          addToLog(code, `🎲 ${name} (${reason}): выпало ${best}`);
+        }
         if (room.pendingDice === pending) room.pendingDice = null;
         resolve(best);
       }, DICE_ANIM_MS);
@@ -960,8 +995,8 @@ function rollDice(code, playerId, reason) {
       timeout: DICE_TIMEOUT
     });
 
-    // Бот «берёт кубик в руку» и бросает через паузу; живой игрок — по кнопке или по таймауту
-    pending.timeout = setTimeout(doRoll, auto ? BOT_DICE_DELAY : DICE_TIMEOUT);
+    // Бот «берёт кубик в руку» и бросает через паузу; живой игрок — сам с поля или по таймауту
+    pending.timeout = setTimeout(() => doRoll(null), auto ? BOT_DICE_DELAY : DICE_TIMEOUT);
   });
 }
 

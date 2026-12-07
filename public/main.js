@@ -1503,17 +1503,32 @@ socket.on('turnStarted', closeDiscardDialog);
 socket.on('gameEnded', closeDiscardDialog);
 
 // ====================================
-// 3D игральный кубик
+// 3D игральный кубик на игровом поле
 // ====================================
+// Кубик лежит прямо на поле. Тот, кто бросает, хватает его мышкой (на телефоне — пальцем)
+// и швыряет; кубик катится, отскакивает от краёв экрана и ложится. Результат решает сервер:
+// он рассылает всем, откуда и с какой скоростью брошен кубик (в долях экрана) и что выпало.
+// Траектория у всех считается одинаково, а в конце кубик поворачивается нужной гранью.
 
-// Углы поворота куба для каждой грани (1..6)
-const DICE_ROTATIONS = {
-  1: 'rotateX(0deg) rotateY(0deg)',
-  2: 'rotateX(-90deg) rotateY(0deg)',
-  3: 'rotateX(0deg) rotateY(-90deg)',
-  4: 'rotateX(0deg) rotateY(90deg)',
-  5: 'rotateX(90deg) rotateY(0deg)',
-  6: 'rotateX(0deg) rotateY(180deg)'
+// Углы поворота куба для каждой грани (1..6): [rotateX, rotateY]
+const DICE_FACE_ANGLES = {
+  1: [0, 0],
+  2: [-90, 0],
+  3: [0, -90],
+  4: [0, 90],
+  5: [90, 0],
+  6: [0, 180]
+};
+
+// Физика броска (шаг фиксированный — чтобы у всех игроков кубик катился одинаково)
+const DICE_SIM = {
+  dt: 1 / 120,
+  duration: 2.1,     // сколько секунд катится кубик
+  settleFrom: 1.35,  // с этого момента кубик доворачивается на выпавшую грань
+  friction: 2.4,     // торможение о стол
+  bounce: 0.62,      // сколько скорости остаётся после удара о край экрана
+  rollDeg: 1.35,     // градусов поворота на пиксель пути (кубик катится, а не скользит)
+  margin: 6          // отступ от края экрана
 };
 
 function diceFaceHTML(n) {
@@ -1548,135 +1563,319 @@ function buildDiceCube() {
   return cube;
 }
 
-let diceOverlayEl = null;
-let diceHideTimer = null;
-let diceWaitTimer = null;
+const tableDice = {
+  layer: null, el: null, cube: null, shadow: null, badge: null, banner: null,
+  x: 0, y: 0, rx: -20, ry: 25, lift: 0,
+  raf: null, hideTimer: null, countdown: null,
+  grabbable: false, dragging: false, samples: [], grabDX: 0, grabDY: 0
+};
 
-// Окно кубика: подпись «кто и зачем бросает», подсказка, 3D-кубик и строка под ним
-function openDiceBox(data) {
-  if (!diceOverlayEl) {
-    diceOverlayEl = document.createElement('div');
-    diceOverlayEl.id = 'diceOverlay';
-    diceOverlayEl.className = 'dice-overlay';
-    document.body.appendChild(diceOverlayEl);
-  }
-  // Новый бросок — отменяем таймеры прошлого окна, чтобы они не закрыли это
-  clearTimeout(diceHideTimer);
-  clearInterval(diceWaitTimer);
-
-  diceOverlayEl.innerHTML = '';
-  diceOverlayEl.onclick = null;
-
-  const box = document.createElement('div');
-  box.className = 'dice-box';
-
-  const label = document.createElement('div');
-  label.className = 'dice-label';
-  label.textContent = `🎲 ${data.playerName} — ${data.reason}`;
-  box.appendChild(label);
-
-  if (data.hint) {
-    const hint = document.createElement('div');
-    hint.className = 'dice-hint';
-    hint.textContent = data.hint;
-    box.appendChild(hint);
-  }
-
-  const stage = document.createElement('div');
-  stage.className = 'dice-stage';
-  box.appendChild(stage);
-
-  const cube = buildDiceCube();
-  stage.appendChild(cube);
-
-  diceOverlayEl.appendChild(box);
-  diceOverlayEl.classList.add('active');
-  return { box, stage, cube };
+function diceSize() {
+  return window.innerWidth < 600 ? 62 : 84;
 }
 
-// Кто-то должен бросить кубик: бросающий видит кнопку, остальные — ожидание
+function ensureTableDice() {
+  if (tableDice.layer) return;
+  const layer = document.createElement('div');
+  layer.className = 'dice-layer';
+
+  const el = document.createElement('div');
+  el.className = 'table-dice';
+  const shadow = document.createElement('div');
+  shadow.className = 'dice-shadow';
+  const cube = buildDiceCube();
+  const badge = document.createElement('div');
+  badge.className = 'dice-result-badge';
+  el.append(shadow, cube, badge);
+  layer.appendChild(el);
+
+  const banner = document.createElement('div');
+  banner.className = 'dice-banner';
+
+  document.body.append(layer, banner);
+  Object.assign(tableDice, { layer, el, cube, shadow, badge, banner });
+
+  el.addEventListener('pointerdown', onDicePointerDown);
+  el.addEventListener('pointermove', onDicePointerMove);
+  el.addEventListener('pointerup', onDicePointerUp);
+  el.addEventListener('pointercancel', onDicePointerUp);
+}
+
+// Нарисовать кубик в текущем положении
+function renderTableDice() {
+  const d = tableDice;
+  const s = diceSize();
+  d.el.style.setProperty('--dice-size', s + 'px');
+  d.el.style.transform =
+    `translate3d(${d.x - s / 2}px, ${d.y - s / 2}px, 0) scale(${1 + 0.35 * d.lift})`;
+  d.cube.style.transform = `rotateX(${d.rx}deg) rotateY(${d.ry}deg)`;
+  // Тень уходит в сторону и бледнеет, когда кубик подлетает
+  d.shadow.style.transform = `translate(${6 + 22 * d.lift}px, ${10 + 30 * d.lift}px) scale(${1 - 0.25 * d.lift})`;
+  d.shadow.style.opacity = String(0.55 - 0.3 * d.lift);
+}
+
+function clampDiceToScreen(pos) {
+  const half = diceSize() / 2 + DICE_SIM.margin;
+  pos.x = Math.min(window.innerWidth - half, Math.max(half, pos.x));
+  pos.y = Math.min(window.innerHeight - half, Math.max(half, pos.y));
+}
+
+function stopDiceMotion() {
+  cancelAnimationFrame(tableDice.raf);
+  tableDice.raf = null;
+  clearTimeout(tableDice.hideTimer);
+  clearInterval(tableDice.countdown);
+}
+
+function hideTableDice() {
+  stopDiceMotion();
+  if (!tableDice.layer) return;
+  tableDice.layer.classList.remove('active');
+  tableDice.banner.classList.remove('active');
+  setDiceGrabbable(false);
+}
+
+function setDiceGrabbable(on) {
+  tableDice.grabbable = on;
+  tableDice.dragging = false;
+  tableDice.el.classList.toggle('grabbable', on);
+  tableDice.el.classList.remove('dragging');
+}
+
+function setDiceBanner(title, hint) {
+  const b = tableDice.banner;
+  b.innerHTML = '';
+  const t = document.createElement('div');
+  t.className = 'dice-banner-title';
+  t.textContent = title;
+  b.appendChild(t);
+  if (hint) {
+    const h = document.createElement('div');
+    h.className = 'dice-banner-hint';
+    h.textContent = hint;
+    b.appendChild(h);
+  }
+  b.classList.add('active');
+  return b;
+}
+
+// Кубик лежит на поле и ждёт броска — слегка покачивается
+function idleDice() {
+  const start = performance.now();
+  const tick = (now) => {
+    if (tableDice.dragging) { tableDice.raf = requestAnimationFrame(tick); return; }
+    const t = (now - start) / 1000;
+    tableDice.rx = -22 + Math.sin(t * 2.2) * 8;
+    tableDice.ry = 28 + Math.sin(t * 1.6) * 14;
+    tableDice.lift = 0.06 + Math.sin(t * 2.6) * 0.04;
+    renderTableDice();
+    tableDice.raf = requestAnimationFrame(tick);
+  };
+  tableDice.raf = requestAnimationFrame(tick);
+}
+
+// Кто-то должен бросить: кубик появляется в центре поля.
+// Бросающий может схватить его и швырнуть, остальные ждут.
 function showDiceWaiting(data) {
-  const { box, stage, cube } = openDiceBox(data);
-  cube.classList.add('dice-idle');
+  ensureTableDice();
+  stopDiceMotion();
+  tableDice.badge.classList.remove('visible');
+  tableDice.layer.classList.add('active');
+
+  tableDice.x = window.innerWidth / 2;
+  tableDice.y = window.innerHeight / 2;
+  tableDice.lift = 0;
+  renderTableDice();
+  idleDice();
 
   const isMine = currentUser && data.playerId === currentUser.id && !data.auto;
+  setDiceGrabbable(isMine);
+
   if (isMine) {
-    const btn = document.createElement('button');
-    btn.className = 'dice-throw-btn';
-    btn.textContent = '🎲 Бросить кубик';
+    const banner = setDiceBanner('🎲 Хватай кубик и бросай!', `${data.reason}: ${data.hint || ''}`);
     const timerEl = document.createElement('div');
-    timerEl.className = 'dice-wait';
-
-    const throwDice = () => {
-      if (btn.disabled) return;
-      btn.disabled = true;
-      btn.textContent = 'Бросаю…';
-      clearInterval(diceWaitTimer);
-      timerEl.textContent = '';
-      socket.emit('throwDice');
-    };
-    btn.onclick = throwDice;
-    stage.classList.add('dice-stage-clickable');
-    stage.onclick = throwDice; // можно бросить и тапом по самому кубику
-
-    box.appendChild(btn);
-    box.appendChild(timerEl);
-    if (typeof playSfx === 'function') playSfx('alert', 0.6);
-
-    // Обратный отсчёт: потом сервер бросит за игрока сам
+    timerEl.className = 'dice-banner-hint';
+    banner.appendChild(timerEl);
     let secondsLeft = Math.ceil((data.timeout || 15000) / 1000);
-    timerEl.textContent = `⏱ ${secondsLeft} — потом кубик бросится сам`;
-    diceWaitTimer = setInterval(() => {
+    const showLeft = () => { timerEl.textContent = `⏱ ${secondsLeft} — потом кубик бросится сам`; };
+    showLeft();
+    tableDice.countdown = setInterval(() => {
       secondsLeft--;
-      if (secondsLeft <= 0) { clearInterval(diceWaitTimer); timerEl.textContent = ''; return; }
-      timerEl.textContent = `⏱ ${secondsLeft} — потом кубик бросится сам`;
+      if (secondsLeft <= 0) { clearInterval(tableDice.countdown); timerEl.textContent = ''; return; }
+      showLeft();
     }, 1000);
+    if (typeof playSfx === 'function') playSfx('alert', 0.6);
   } else {
-    const wait = document.createElement('div');
-    wait.className = 'dice-wait';
-    wait.textContent = `${data.playerName} бросает кубик…`;
-    box.appendChild(wait);
-    // Зрителю можно закрыть окно, бросок он всё равно увидит
-    diceOverlayEl.onclick = () => diceOverlayEl.classList.remove('active');
+    setDiceBanner(`🎲 ${data.playerName} бросает кубик…`, `${data.reason}: ${data.hint || ''}`);
   }
 }
 
-// Кубик брошен: у всех игроков одна и та же 3D-анимация и результат
-function showDiceRoll(data) {
-  const { box, cube } = openDiceBox(data);
+// --- Захват и бросок кубика мышкой или пальцем ---
+function onDicePointerDown(e) {
+  if (!tableDice.grabbable) return;
+  e.preventDefault();
+  try { tableDice.el.setPointerCapture(e.pointerId); } catch (err) { /* без захвата тоже работает */ }
+  tableDice.dragging = true;
+  tableDice.el.classList.add('dragging');
+  tableDice.grabDX = e.clientX - tableDice.x;
+  tableDice.grabDY = e.clientY - tableDice.y;
+  tableDice.samples = [{ t: performance.now(), x: tableDice.x, y: tableDice.y }];
+  tableDice.lift = 0.25;
+  renderTableDice();
+}
 
-  const resultEl = document.createElement('div');
-  resultEl.className = 'dice-result';
-  box.appendChild(resultEl);
+function onDicePointerMove(e) {
+  if (!tableDice.dragging) return;
+  const pos = { x: e.clientX - tableDice.grabDX, y: e.clientY - tableDice.grabDY };
+  clampDiceToScreen(pos); // и в руке кубик не уходит за экран
+  // Кубик в руке поворачивается вслед за движением
+  tableDice.rx -= (pos.y - tableDice.y) * 0.8;
+  tableDice.ry += (pos.x - tableDice.x) * 0.8;
+  tableDice.x = pos.x;
+  tableDice.y = pos.y;
+  const now = performance.now();
+  tableDice.samples.push({ t: now, x: pos.x, y: pos.y });
+  // Для скорости броска нужны только последние ~100 мс движения
+  while (tableDice.samples.length > 2 && now - tableDice.samples[0].t > 100) tableDice.samples.shift();
+  renderTableDice();
+}
+
+function onDicePointerUp() {
+  if (!tableDice.dragging) return;
+  tableDice.dragging = false;
+  tableDice.el.classList.remove('dragging');
+
+  const W = window.innerWidth, H = window.innerHeight;
+  const s = tableDice.samples;
+  const first = s[0], last = s[s.length - 1];
+  const dt = Math.max(0.016, (last.t - first.t) / 1000);
+  let vx = (last.x - first.x) / dt;
+  let vy = (last.y - first.y) / dt;
+
+  // Просто нажали или едва сдвинули — кубик всё равно бросается, в случайную сторону
+  if (Math.hypot(vx, vy) < 250) {
+    const a = Math.random() * Math.PI * 2;
+    const speed = 0.9 * Math.min(W, H);
+    vx = Math.cos(a) * speed;
+    vy = Math.sin(a) * speed;
+  }
+
+  setDiceGrabbable(false);
+  stopDiceMotion();
+  clearInterval(tableDice.countdown);
+  setDiceBanner('🎲 Бросок!', '');
+
+  socket.emit('throwDice', {
+    x: tableDice.x / W,
+    y: tableDice.y / H,
+    vx: vx / W,
+    vy: vy / H,
+    spin: Math.random() * 2 - 1
+  });
+}
+
+// Ближайший к текущему угол, равный целевому с точностью до полного оборота
+function nearestAngle(current, target) {
+  return target + 360 * Math.round((current - target) / 360);
+}
+
+// Кубик брошен: у всех игроков он катится по одной траектории и ложится нужной гранью
+function showDiceRoll(data) {
+  ensureTableDice();
+  stopDiceMotion();
+  setDiceGrabbable(false);
+  tableDice.badge.classList.remove('visible');
+  tableDice.layer.classList.add('active');
+  setDiceBanner(`🎲 ${data.playerName} — ${data.reason}`, data.hint || '');
+
+  const W = window.innerWidth, H = window.innerHeight;
+  const toss = data.toss || { x: 0.5, y: 0.5, vx: 1.5, vy: 0.4, spin: 0 };
+  const half = diceSize() / 2 + DICE_SIM.margin;
+  const st = {
+    x: toss.x * W, y: toss.y * H,
+    vx: toss.vx * W, vy: toss.vy * H,
+    rx: tableDice.rx, ry: tableDice.ry,
+    t: 0, settle: null
+  };
+  const [faceX, faceY] = DICE_FACE_ANGLES[data.result] || [0, 0];
+
+  const step = (dt) => {
+    st.t += dt;
+    const k = Math.exp(-DICE_SIM.friction * dt);
+    st.vx *= k;
+    st.vy *= k;
+    st.x += st.vx * dt;
+    st.y += st.vy * dt;
+
+    // Отскок от краёв экрана — кубик не вылетает за поле
+    if (st.x < half) { st.x = 2 * half - st.x; st.vx = Math.abs(st.vx) * DICE_SIM.bounce; }
+    if (st.x > W - half) { st.x = 2 * (W - half) - st.x; st.vx = -Math.abs(st.vx) * DICE_SIM.bounce; }
+    if (st.y < half) { st.y = 2 * half - st.y; st.vy = Math.abs(st.vy) * DICE_SIM.bounce; }
+    if (st.y > H - half) { st.y = 2 * (H - half) - st.y; st.vy = -Math.abs(st.vy) * DICE_SIM.bounce; }
+
+    if (st.t < DICE_SIM.settleFrom) {
+      // Катится: поворот пропорционален пройденному пути
+      st.rx -= st.vy * dt * DICE_SIM.rollDeg;
+      st.ry += st.vx * dt * DICE_SIM.rollDeg * (1 + 0.15 * (toss.spin || 0));
+    } else {
+      // Доворачивается на выпавшую грань
+      if (!st.settle) {
+        st.settle = {
+          rx0: st.rx, ry0: st.ry,
+          rx1: nearestAngle(st.rx, faceX), ry1: nearestAngle(st.ry, faceY)
+        };
+      }
+      const p = Math.min(1, (st.t - DICE_SIM.settleFrom) / (DICE_SIM.duration - DICE_SIM.settleFrom));
+      const e = p * p * (3 - 2 * p);
+      st.rx = st.settle.rx0 + (st.settle.rx1 - st.settle.rx0) * e;
+      st.ry = st.settle.ry0 + (st.settle.ry1 - st.settle.ry0) * e;
+    }
+  };
+
+  // Подскоки: кубик подлетает при броске и пару раз отскакивает от стола
+  const liftAt = (t) => {
+    const hops = [[0, 0.5, 1], [0.5, 0.32, 0.45], [0.82, 0.22, 0.18]];
+    for (const [from, len, h] of hops) {
+      if (t >= from && t < from + len) return Math.sin(Math.PI * (t - from) / len) * h;
+    }
+    return 0;
+  };
 
   if (typeof playSfx === 'function') playSfx('dice', 0.9);
 
-  // Фаза 1: быстрое вращение
-  cube.style.transition = 'none';
-  cube.style.transform = 'rotateX(720deg) rotateY(720deg) rotateZ(360deg)';
-  cube.offsetHeight; // reflow
-  cube.style.transition = 'transform 1.6s cubic-bezier(0.15, 0.6, 0.3, 1)';
-  cube.style.transform = DICE_ROTATIONS[data.result];
+  const total = Math.round(DICE_SIM.duration / DICE_SIM.dt);
+  let done = 0;
+  const startTime = performance.now();
+  const tick = (now) => {
+    const want = Math.min(total, Math.floor((now - startTime) / 1000 / DICE_SIM.dt));
+    while (done < want) { step(DICE_SIM.dt); done++; }
+    tableDice.x = st.x;
+    tableDice.y = st.y;
+    tableDice.rx = st.rx;
+    tableDice.ry = st.ry;
+    tableDice.lift = liftAt(st.t);
+    renderTableDice();
 
-  // Фаза 2: показать результат
-  setTimeout(() => {
-    resultEl.textContent = data.fortuna
-      ? `Выпало ${data.rolls.join(' и ')} → берёт ${data.result} (Фортуна)`
-      : `Выпало: ${data.result}`;
-    resultEl.classList.add('visible');
-  }, 1650);
-
-  // Скрыть через 3.5 сек (если за это время не начался новый бросок)
-  diceHideTimer = setTimeout(() => {
-    diceOverlayEl.classList.remove('active');
-  }, 3600);
-
-  // Клик — закрыть досрочно
-  diceOverlayEl.onclick = () => diceOverlayEl.classList.remove('active');
+    if (done < total) {
+      tableDice.raf = requestAnimationFrame(tick);
+      return;
+    }
+    // Кубик лёг — показываем, что выпало
+    tableDice.raf = null;
+    tableDice.badge.textContent = data.result;
+    tableDice.badge.classList.add('visible');
+    setDiceBanner(
+      `🎲 ${data.playerName} — ${data.reason}: выпало ${data.result}`,
+      data.fortuna ? `Фортуна: выпало ${data.rolls.join(' и ')}, берётся ${data.result}` : (data.hint || '')
+    );
+    tableDice.hideTimer = setTimeout(hideTableDice, 1600);
+  };
+  tableDice.raf = requestAnimationFrame(tick);
 }
 
 socket.on('diceWaiting', showDiceWaiting);
 socket.on('diceRoll', showDiceRoll);
+socket.on('gameEnded', hideTableDice);
 
 // ====================================
 // Увеличенный просмотр карты при наведении

@@ -1569,52 +1569,58 @@ body.action-btns-visible .my-hand {
 }
 
 /* ====================================
-   3D игральный кубик
+   3D игральный кубик на игровом поле
    ==================================== */
-.dice-overlay {
+/* Слой поверх всего поля: сам кубик ловит мышь/палец, только когда его можно бросить */
+.dice-layer {
   position: fixed;
   inset: 0;
-  background: rgba(5, 5, 15, 0.75);
-  backdrop-filter: blur(4px);
+  z-index: 60000;
+  pointer-events: none;
+  perspective: 900px;
   display: none;
-  align-items: center;
-  justify-content: center;
-  z-index: 50000;
-  cursor: pointer;
 }
 
-.dice-overlay.active { display: flex; }
+.dice-layer.active { display: block; }
 
-.dice-box {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 22px;
-  padding: 30px 40px;
-  background: rgba(15, 15, 35, 0.95);
-  border: 2px solid #d4a843;
-  border-radius: 20px;
-  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.8), 0 0 40px rgba(212, 168, 67, 0.25);
-  animation: popIn 0.25s ease;
+.table-dice {
+  --dice-size: 84px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--dice-size);
+  height: var(--dice-size);
+  transform-style: preserve-3d;
+  pointer-events: none;
+  will-change: transform;
 }
 
-.dice-label {
-  color: #f0dcb0;
-  font-size: 1.05rem;
-  font-weight: 700;
-  letter-spacing: 0.5px;
+/* Свой бросок: кубик можно схватить */
+.table-dice.grabbable {
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
 }
 
-.dice-stage {
-  width: 120px;
-  height: 120px;
-  perspective: 600px;
+.table-dice.grabbable.dragging { cursor: grabbing; }
+
+.dice-shadow {
+  position: absolute;
+  inset: 10%;
+  border-radius: 24%;
+  background: rgba(0, 0, 0, 0.55);
+  filter: blur(7px);
+}
+
+/* Подсветка: «возьми меня» */
+.table-dice.grabbable .dice-shadow {
+  background: rgba(212, 168, 67, 0.55);
+  animation: pulse 1.2s infinite;
 }
 
 .dice-cube {
-  width: 100%;
-  height: 100%;
-  position: relative;
+  position: absolute;
+  inset: 0;
   transform-style: preserve-3d;
 }
 
@@ -1622,17 +1628,18 @@ body.action-btns-visible .my-hand {
   position: absolute;
   inset: 0;
   background: linear-gradient(145deg, #fdfdfd, #d9d9d9);
-  border-radius: 16px;
+  border-radius: 16%;
   border: 2px solid #bbb;
-  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.15);
+  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.15);
+  backface-visibility: hidden;
 }
 
-.dice-face.front  { transform: translateZ(60px); }
-.dice-face.back   { transform: rotateY(180deg) translateZ(60px); }
-.dice-face.right  { transform: rotateY(90deg) translateZ(60px); }
-.dice-face.left   { transform: rotateY(-90deg) translateZ(60px); }
-.dice-face.top    { transform: rotateX(90deg) translateZ(60px); }
-.dice-face.bottom { transform: rotateX(-90deg) translateZ(60px); }
+.dice-face.front  { transform: translateZ(calc(var(--dice-size) / 2)); }
+.dice-face.back   { transform: rotateY(180deg) translateZ(calc(var(--dice-size) / 2)); }
+.dice-face.right  { transform: rotateY(90deg) translateZ(calc(var(--dice-size) / 2)); }
+.dice-face.left   { transform: rotateY(-90deg) translateZ(calc(var(--dice-size) / 2)); }
+.dice-face.top    { transform: rotateX(90deg) translateZ(calc(var(--dice-size) / 2)); }
+.dice-face.bottom { transform: rotateX(-90deg) translateZ(calc(var(--dice-size) / 2)); }
 
 .dice-dot {
   position: absolute;
@@ -1644,70 +1651,61 @@ body.action-btns-visible .my-hand {
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
 }
 
-.dice-result {
-  color: #d4a843;
-  font-size: 1.3rem;
-  font-weight: 800;
-  opacity: 0;
-  translate: 0 8px;
-  transition: opacity 0.3s, translate 0.3s;
-}
-
-.dice-result.visible {
-  opacity: 1;
-  translate: 0 0;
-}
-
-/* Что решает бросок — под подписью кубика */
-.dice-hint {
-  color: #b8a888;
-  font-size: 0.9rem;
-  margin-top: -12px;
-}
-
-/* Кубик объёмный и выступает за свою площадку — даём ему место сверху и снизу */
-.dice-box .dice-stage {
-  margin: 14px 0 10px;
-}
-
-/* Кубик ждёт броска — слегка покачивается */
-.dice-cube.dice-idle {
-  animation: diceIdle 2.4s ease-in-out infinite;
-}
-
-@keyframes diceIdle {
-  0%, 100% { transform: rotateX(-22deg) rotateY(28deg); }
-  50%      { transform: rotateX(-32deg) rotateY(52deg) translateY(-6px); }
-}
-
-.dice-stage-clickable { cursor: pointer; }
-
-/* Кнопка «Бросить кубик» у того, кто бросает */
-.dice-throw-btn {
-  padding: 14px 30px;
+/* Что выпало — над лёгшим кубиком */
+.dice-result-badge {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  min-width: 36px;
+  padding: 4px 12px;
+  border-radius: 12px;
   background: linear-gradient(135deg, #d4a843, #b8902f);
   color: #0a0a1a;
-  border: none;
+  font-size: 1.3rem;
+  font-weight: 900;
+  text-align: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  translate: -50% 8px;
+  transition: opacity 0.25s, translate 0.25s;
+}
+
+.dice-result-badge.visible {
+  opacity: 1;
+  translate: -50% 0;
+}
+
+/* Надпись сверху: кто бросает, что решает бросок, что выпало */
+.dice-banner {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60001;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 8px 18px;
   border-radius: 12px;
-  font-family: inherit;
-  font-size: 1.1rem;
-  font-weight: 800;
-  cursor: pointer;
-  box-shadow: 0 6px 22px rgba(212, 168, 67, 0.45);
-  animation: pulse 1.4s infinite;
+  background: rgba(15, 15, 35, 0.92);
+  border: 1px solid #d4a843;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  text-align: center;
+  pointer-events: none;
+  display: none;
 }
 
-.dice-throw-btn:disabled {
-  animation: none;
-  opacity: 0.6;
-  cursor: default;
-}
+.dice-banner.active { display: block; }
 
-/* Строка ожидания под кубиком: «… бросает кубик» или обратный отсчёт */
-.dice-wait {
+.dice-banner-title {
   color: #f0dcb0;
-  font-size: 0.95rem;
-  min-height: 1.2em;
+  font-weight: 800;
+  font-size: 1rem;
+}
+
+.dice-banner-hint {
+  color: #b8a888;
+  font-size: 0.85rem;
+  margin-top: 2px;
 }
 
 /* Моя карточка в списке игроков — выделена золотом */

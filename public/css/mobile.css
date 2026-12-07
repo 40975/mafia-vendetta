@@ -313,7 +313,9 @@ img {
   .game-end-modal h1 { font-size: 1.6rem; }
   .game-end-message { font-size: 1.05rem; }
 
-  .dice-box { padding: 20px 26px; gap: 16px; }
+  /* Надпись кубика — под строкой лога */
+  .dice-banner { top: 96px; padding: 6px 12px; }
+  .dice-banner-title { font-size: 0.9rem; }
 
   /* Планшет игрока — во всю ширину, крестик внутри окна */
   .tablet-modal { padding: 10px; max-width: 96vw; max-height: 92dvh; overflow-y: auto; }
@@ -408,6 +410,8 @@ img {
   }
 
   .sound-toggle { top: 4px; right: 8px; width: 34px; height: 34px; font-size: 1rem; }
+
+  .dice-banner { top: 42px; }
 
   /* Лог — справа от строки хода, одна строка */
   .game-log {
