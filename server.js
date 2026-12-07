@@ -4,6 +4,8 @@ const axios = require('axios');
 const http = require('http');
 const { Server } = require('socket.io');
 require('dotenv').config();
+const path = require('path');
+const { simulateDiceThrow } = require('./dice-physics');
 
 const app = express();
 const server = http.createServer(app);
@@ -80,8 +82,8 @@ function addCoins(stats, amount) {
 const DEFENSE_TIMEOUT = 15000; // время на решение «потратить карту?»
 const DISCARD_TIMEOUT = 30000; // время на выбор лишних карт для сброса в конце хода
 const DICE_TIMEOUT = 15000;    // время, чтобы бросить кубик самому (потом бросится автоматически)
-const DICE_ANIM_MS = 3300;     // кубик падает и катится по полю ~2.2 с, потом результат виден, прежде чем игра продолжится
-const DICE_MAX_SPEED = 3.5;    // предел скорости броска (в долях экрана в секунду)
+const DICE_RESULT_MS = 1100;   // после того как кубик лёг, результат виден столько, прежде чем игра продолжится
+const DICE_MAX_SPEED = 3.5;    // предел скорости броска (в долях стола в секунду)
 const BOT_DICE_DELAY = 900;    // пауза перед броском бота
 
 const ROLE_NAMES = { sheriff: 'Шериф', mafia: 'Мафия', detective: 'Детектив', renegade: 'Отступник' };
@@ -100,6 +102,8 @@ const BOT_NAMES = ['Сэм Кольт', 'Гремучий Джо', 'Роза', '
 
 // Отдаём HTML страницу
 app.use(express.static('public'));
+// three.js для 3D-кубика — прямо из установленного пакета
+app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three', 'build')));
 
 // ====================================
 // Discord OAuth: вход
@@ -916,6 +920,8 @@ function sanitizeThrow(t) {
     y: clamp(num(t && t.y, 0.5), 0.05, 0.95),
     vx, vy,
     spin: clamp(num(t && t.spin, 0), -1, 1),
+    h: clamp(num(t && t.h, 1.6), 0.8, 4),
+    aspect: clamp(num(t && t.aspect, 1.6), 0.4, 2.6),
     auto: false
   };
 }
@@ -935,6 +941,7 @@ function randomThrow() {
     spin: Math.random() * 2 - 1
   });
   toss.auto = true; // кубик влетает сверху, а не вылетает из руки игрока
+  toss.h = 3.5;
   return toss;
 }
 
@@ -955,6 +962,7 @@ function rollDice(code, playerId, reason) {
       rolled = true;
       clearTimeout(pending.timeout);
       const toss = throwData ? sanitizeThrow(throwData) : randomThrow();
+      const sim = simulateDiceThrow(toss);
 
       const rolls = [d6()];
       if (hasSkill(room, playerId, 'fortuna')) {
@@ -971,7 +979,7 @@ function rollDice(code, playerId, reason) {
         rolls,
         result: best,
         fortuna: rolls.length > 1,
-        toss
+        sim
       });
 
       // В лог и в игру результат попадает, когда кубик у всех докатился и лёг
@@ -983,7 +991,7 @@ function rollDice(code, playerId, reason) {
         }
         if (room.pendingDice === pending) room.pendingDice = null;
         resolve(best);
-      }, DICE_ANIM_MS);
+      }, sim.duration * 1000 + DICE_RESULT_MS);
     };
 
     const pending = { playerId, roll: doRoll, timeout: null };

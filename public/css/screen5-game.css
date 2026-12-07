@@ -1569,118 +1569,38 @@ body.action-btns-visible .my-hand {
 }
 
 /* ====================================
-   3D игральный кубик на игровом поле
+   3D игральный кубик на игровом поле (dice3d.js)
    ==================================== */
-/* Слой поверх всего поля: сам кубик ловит мышь/палец, только когда его можно бросить */
-.dice-layer {
+/* Прозрачный холст поверх поля: на нём кубик и его тень. Клики проходят сквозь него */
+.dice3d-canvas {
   position: fixed;
   inset: 0;
+  width: 100vw;
+  height: 100vh;
   z-index: 60000;
   pointer-events: none;
-  perspective: 900px;
   display: none;
 }
 
-.dice-layer.active { display: block; }
+.dice3d-canvas.active { display: block; }
 
-.table-dice {
-  --dice-size: 84px;
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: var(--dice-size);
-  height: var(--dice-size);
-  transform-style: preserve-3d;
-  pointer-events: none;
-  will-change: transform;
-  z-index: 1;
-}
-
-/* Свой бросок: кубик можно схватить */
-.table-dice.grabbable {
-  pointer-events: auto;
+/* Невидимая «ручка» поверх кубика — за неё кубик хватают мышкой или пальцем */
+.dice3d-handle {
+  position: fixed;
+  z-index: 60002;
+  border-radius: 50%;
   cursor: grab;
   touch-action: none;
+  display: none;
 }
 
-.table-dice.grabbable.dragging { cursor: grabbing; }
-
-/* Тень лежит на столе: размер, сдвиг и размытие задаются из main.js по высоте кубика */
-.dice-shadow {
-  position: absolute;
-  left: 0;
-  top: 0;
-  border-radius: 30%;
-  background: radial-gradient(closest-side, #000 0%, rgba(0, 0, 0, 0.9) 55%, rgba(0, 0, 0, 0.4) 85%, transparent);
-  transform-origin: center;
-  will-change: transform, filter, opacity;
-  pointer-events: none;
-}
-
-/* Подсветка на столе вокруг кубика: «возьми меня» */
-.dice-layer.grab-mode .dice-shadow {
-  background: radial-gradient(closest-side, rgba(212, 168, 67, 0.9), rgba(212, 168, 67, 0.35) 70%, transparent);
-  animation: pulse 1.2s infinite;
-}
-
-/* Камера смотрит на стол чуть сбоку (угол — DICE_CAMERA_TILT в main.js) */
-.dice-cam {
-  position: absolute;
-  inset: 0;
-  transform-style: preserve-3d;
-  transform: rotateX(24deg);
-}
-
-.dice-cube {
-  position: absolute;
-  inset: 0;
-  transform-style: preserve-3d;
-}
-
-/* Грани со скруглёнными краями и мягкой фаской; свет на каждой грани — из main.js.
-   Грани чуть больше куба (inset -1px), чтобы на рёбрах не было щелей */
-.dice-face {
-  position: absolute;
-  inset: -1px;
-  background: radial-gradient(circle at 50% 50%, #ffffff 0%, #f5f3ee 60%, #e4e0d7 100%);
-  border-radius: 18%;
-  box-shadow: inset 0 0 calc(var(--dice-size) * 0.05) rgba(0, 0, 0, 0.1);
-  backface-visibility: hidden;
-}
-
-.dice-face.front  { transform: translateZ(calc(var(--dice-size) / 2)); }
-.dice-face.back   { transform: rotateY(180deg) translateZ(calc(var(--dice-size) / 2)); }
-.dice-face.right  { transform: rotateY(90deg) translateZ(calc(var(--dice-size) / 2)); }
-.dice-face.left   { transform: rotateY(-90deg) translateZ(calc(var(--dice-size) / 2)); }
-.dice-face.top    { transform: rotateX(90deg) translateZ(calc(var(--dice-size) / 2)); }
-.dice-face.bottom { transform: rotateX(-90deg) translateZ(calc(var(--dice-size) / 2)); }
-
-/* Сердцевина кубика: закрывает просветы в скруглённых углах (цвет — как у граней) */
-.dice-core {
-  position: absolute;
-  inset: 1%;
-  background: #e2ded5;
-  border-radius: 10%;
-}
-
-.dice-core.core-xz { transform: rotateX(90deg); }
-.dice-core.core-yz { transform: rotateY(90deg); }
-
-.dice-dot {
-  position: absolute;
-  width: 20%;
-  height: 20%;
-  transform: translate(-50%, -50%);
-  background: radial-gradient(circle at 40% 35%, #3a3a3a, #0d0d0d 70%);
-  border-radius: 50%;
-  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.7);
-}
+.dice3d-handle.active { display: block; }
+.dice3d-handle:active { cursor: grabbing; }
 
 /* Что выпало — над лёгшим кубиком */
 .dice-result-badge {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 10px);
+  position: fixed;
+  z-index: 60001;
   min-width: 36px;
   padding: 4px 12px;
   border-radius: 12px;
@@ -1690,14 +1610,26 @@ body.action-btns-visible .my-hand {
   font-weight: 900;
   text-align: center;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
   opacity: 0;
-  translate: -50% 8px;
-  transition: opacity 0.25s, translate 0.25s;
+  translate: -50% -100%;
+  transition: opacity 0.25s;
 }
 
-.dice-result-badge.visible {
-  opacity: 1;
-  translate: -50% 0;
+.dice-result-badge.visible { opacity: 1; }
+
+/* Кнопка броска, если 3D в браузере недоступно */
+.dice-fallback-btn {
+  margin-top: 8px;
+  padding: 10px 22px;
+  background: linear-gradient(135deg, #d4a843, #b8902f);
+  color: #0a0a1a;
+  border: none;
+  border-radius: 10px;
+  font-family: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 /* Надпись сверху: кто бросает, что решает бросок, что выпало */
