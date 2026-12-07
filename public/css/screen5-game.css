@@ -1593,6 +1593,7 @@ body.action-btns-visible .my-hand {
   transform-style: preserve-3d;
   pointer-events: none;
   will-change: transform;
+  z-index: 1;
 }
 
 /* Свой бросок: кубик можно схватить */
@@ -1604,18 +1605,30 @@ body.action-btns-visible .my-hand {
 
 .table-dice.grabbable.dragging { cursor: grabbing; }
 
+/* Тень лежит на столе: размер, сдвиг и размытие задаются из main.js по высоте кубика */
 .dice-shadow {
   position: absolute;
-  inset: 10%;
-  border-radius: 24%;
-  background: rgba(0, 0, 0, 0.55);
-  filter: blur(7px);
+  left: 0;
+  top: 0;
+  border-radius: 30%;
+  background: radial-gradient(closest-side, #000 0%, rgba(0, 0, 0, 0.9) 55%, rgba(0, 0, 0, 0.4) 85%, transparent);
+  transform-origin: center;
+  will-change: transform, filter, opacity;
+  pointer-events: none;
 }
 
-/* Подсветка: «возьми меня» */
-.table-dice.grabbable .dice-shadow {
-  background: rgba(212, 168, 67, 0.55);
+/* Подсветка на столе вокруг кубика: «возьми меня» */
+.dice-layer.grab-mode .dice-shadow {
+  background: radial-gradient(closest-side, rgba(212, 168, 67, 0.9), rgba(212, 168, 67, 0.35) 70%, transparent);
   animation: pulse 1.2s infinite;
+}
+
+/* Камера смотрит на стол чуть сбоку (угол — DICE_CAMERA_TILT в main.js) */
+.dice-cam {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(24deg);
 }
 
 .dice-cube {
@@ -1624,13 +1637,14 @@ body.action-btns-visible .my-hand {
   transform-style: preserve-3d;
 }
 
+/* Грани со скруглёнными краями и мягкой фаской; свет на каждой грани — из main.js.
+   Грани чуть больше куба (inset -1px), чтобы на рёбрах не было щелей */
 .dice-face {
   position: absolute;
-  inset: 0;
-  background: linear-gradient(145deg, #fdfdfd, #d9d9d9);
-  border-radius: 16%;
-  border: 2px solid #bbb;
-  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.15);
+  inset: -1px;
+  background: radial-gradient(circle at 50% 50%, #ffffff 0%, #f5f3ee 60%, #e4e0d7 100%);
+  border-radius: 18%;
+  box-shadow: inset 0 0 calc(var(--dice-size) * 0.05) rgba(0, 0, 0, 0.1);
   backface-visibility: hidden;
 }
 
@@ -1641,14 +1655,25 @@ body.action-btns-visible .my-hand {
 .dice-face.top    { transform: rotateX(90deg) translateZ(calc(var(--dice-size) / 2)); }
 .dice-face.bottom { transform: rotateX(-90deg) translateZ(calc(var(--dice-size) / 2)); }
 
+/* Сердцевина кубика: закрывает просветы в скруглённых углах (цвет — как у граней) */
+.dice-core {
+  position: absolute;
+  inset: 1%;
+  background: #e2ded5;
+  border-radius: 10%;
+}
+
+.dice-core.core-xz { transform: rotateX(90deg); }
+.dice-core.core-yz { transform: rotateY(90deg); }
+
 .dice-dot {
   position: absolute;
-  width: 22%;
-  height: 22%;
+  width: 20%;
+  height: 20%;
   transform: translate(-50%, -50%);
-  background: radial-gradient(circle at 35% 35%, #444, #111);
+  background: radial-gradient(circle at 40% 35%, #3a3a3a, #0d0d0d 70%);
   border-radius: 50%;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 
 /* Что выпало — над лёгшим кубиком */

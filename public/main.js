@@ -1506,9 +1506,10 @@ socket.on('gameEnded', closeDiscardDialog);
 // 3D игральный кубик на игровом поле
 // ====================================
 // Кубик лежит прямо на поле. Тот, кто бросает, хватает его мышкой (на телефоне — пальцем)
-// и швыряет; кубик катится, отскакивает от краёв экрана и ложится. Результат решает сервер:
-// он рассылает всем, откуда и с какой скоростью брошен кубик (в долях экрана) и что выпало.
-// Траектория у всех считается одинаково, а в конце кубик поворачивается нужной гранью.
+// и швыряет: кубик падает на стол, отскакивает, катится, отскакивает от краёв экрана и ложится.
+// Результат решает сервер: он рассылает всем, откуда и с какой скоростью брошен кубик
+// (в долях экрана) и что выпало. Траектория у всех считается одинаково,
+// а в конце кубик поворачивается нужной гранью.
 
 // Углы поворота куба для каждой грани (1..6): [rotateX, rotateY]
 const DICE_FACE_ANGLES = {
@@ -1520,15 +1521,43 @@ const DICE_FACE_ANGLES = {
   6: [0, 180]
 };
 
-// Физика броска (шаг фиксированный — чтобы у всех игроков кубик катился одинаково)
+// Камера смотрит на стол чуть сбоку — видна верхняя грань и бок кубика
+const DICE_CAMERA_TILT = 24;
+
+// Откуда падает свет (сверху-слева-спереди) — грани освещены по-разному, кубик выглядит объёмным
+const DICE_LIGHT = (() => {
+  const v = [-0.5, -0.8, 0.9];
+  const l = Math.hypot(...v);
+  return v.map(c => c / l);
+})();
+
+// Нормали граней кубика до поворота (ось y в CSS смотрит вниз, z — на зрителя)
+const DICE_FACE_NORMALS = {
+  front: [0, 0, 1], back: [0, 0, -1],
+  right: [1, 0, 0], left: [-1, 0, 0],
+  top: [0, -1, 0], bottom: [0, 1, 0]
+};
+
+// Физика броска (шаг фиксированный — чтобы у всех игроков кубик катился одинаково).
+// Высоты и скорости по вертикали даны для кубика 84px и масштабируются под его размер.
 const DICE_SIM = {
   dt: 1 / 120,
-  duration: 2.1,     // сколько секунд катится кубик
-  settleFrom: 1.35,  // с этого момента кубик доворачивается на выпавшую грань
-  friction: 2.4,     // торможение о стол
-  bounce: 0.62,      // сколько скорости остаётся после удара о край экрана
-  rollDeg: 1.35,     // градусов поворота на пиксель пути (кубик катится, а не скользит)
-  margin: 6          // отступ от края экрана
+  duration: 2.2,      // сколько секунд длится бросок
+  settleFrom: 1.45,   // с этого момента кубик доворачивается на выпавшую грань
+  gravity: 2600,      // ускорение падения
+  restitution: 0.42,  // сколько вертикальной скорости остаётся после удара о стол
+  minHop: 90,         // слабее этого кубик уже не подпрыгивает, а ложится
+  hitSlow: 0.82,      // удар о стол гасит и горизонтальную скорость
+  friction: 1.9,      // торможение, когда кубик катится по столу
+  airDrag: 0.35,      // торможение в воздухе
+  bounce: 0.62,       // сколько скорости остаётся после удара о край экрана
+  rollDeg: 1.35,      // градусов поворота на пиксель пути (кубик катится, а не скользит)
+  airSpin: 1.25,      // в воздухе кубик крутится чуть быстрее
+  handZ: 70,          // высота кубика в руке
+  handVz: 260,        // при броске из руки кубик слегка подлетает
+  autoZ: 140,         // бросок бота: кубик влетает сверху
+  autoVz: 120,
+  margin: 6           // отступ от края экрана
 };
 
 function diceFaceHTML(n) {
@@ -1549,6 +1578,12 @@ function diceFaceHTML(n) {
 function buildDiceCube() {
   const cube = document.createElement('div');
   cube.className = 'dice-cube';
+  // Сердцевина: три перекрещенные пластины закрывают просветы в скруглённых углах граней
+  for (const cls of ['core-xy', 'core-xz', 'core-yz']) {
+    const core = document.createElement('div');
+    core.className = 'dice-core ' + cls;
+    cube.appendChild(core);
+  }
   // Порядок граней: front(1) top(2) right(3) left(4) bottom(5) back(6)
   const faces = [
     ['front', 1], ['top', 2], ['right', 3],
@@ -1557,6 +1592,7 @@ function buildDiceCube() {
   for (const [cls, n] of faces) {
     const f = document.createElement('div');
     f.className = 'dice-face ' + cls;
+    f.dataset.face = cls;
     f.innerHTML = diceFaceHTML(n);
     cube.appendChild(f);
   }
@@ -1564,8 +1600,8 @@ function buildDiceCube() {
 }
 
 const tableDice = {
-  layer: null, el: null, cube: null, shadow: null, badge: null, banner: null,
-  x: 0, y: 0, rx: -20, ry: 25, lift: 0,
+  layer: null, el: null, cam: null, cube: null, faces: [], shadow: null, badge: null, banner: null,
+  x: 0, y: 0, z: 0, rx: 0, ry: 0, placed: false,
   raf: null, hideTimer: null, countdown: null,
   grabbable: false, dragging: false, samples: [], grabDX: 0, grabDY: 0
 };
@@ -1574,26 +1610,39 @@ function diceSize() {
   return window.innerWidth < 600 ? 62 : 84;
 }
 
+// Высоты и вертикальные скорости — пропорционально размеру кубика
+function diceZScale() {
+  return diceSize() / 84;
+}
+
 function ensureTableDice() {
   if (tableDice.layer) return;
   const layer = document.createElement('div');
   layer.className = 'dice-layer';
 
-  const el = document.createElement('div');
-  el.className = 'table-dice';
+  // Тень лежит на столе отдельно от кубика — по ней видно, высоко ли он
   const shadow = document.createElement('div');
   shadow.className = 'dice-shadow';
+
+  const el = document.createElement('div');
+  el.className = 'table-dice';
+  const cam = document.createElement('div');
+  cam.className = 'dice-cam';
   const cube = buildDiceCube();
+  cam.appendChild(cube);
   const badge = document.createElement('div');
   badge.className = 'dice-result-badge';
-  el.append(shadow, cube, badge);
-  layer.appendChild(el);
+  el.append(cam, badge);
+  layer.append(shadow, el);
 
   const banner = document.createElement('div');
   banner.className = 'dice-banner';
 
   document.body.append(layer, banner);
-  Object.assign(tableDice, { layer, el, cube, shadow, badge, banner });
+  Object.assign(tableDice, {
+    layer, el, cam, cube, shadow, badge, banner,
+    faces: [...cube.querySelectorAll('.dice-face')]
+  });
 
   el.addEventListener('pointerdown', onDicePointerDown);
   el.addEventListener('pointermove', onDicePointerMove);
@@ -1601,17 +1650,44 @@ function ensureTableDice() {
   el.addEventListener('pointercancel', onDicePointerUp);
 }
 
-// Нарисовать кубик в текущем положении
+// Поворот вектора так же, как CSS поворачивает кубик: rotateX(наклон камеры) rotateX(rx) rotateY(ry)
+function rotateDiceNormal(n, rx, ry) {
+  const rad = Math.PI / 180;
+  let [x, y, z] = n;
+  let c = Math.cos(ry * rad), s = Math.sin(ry * rad);
+  [x, z] = [x * c + z * s, -x * s + z * c];
+  for (const a of [rx, DICE_CAMERA_TILT]) {
+    c = Math.cos(a * rad); s = Math.sin(a * rad);
+    [y, z] = [y * c - z * s, y * s + z * c];
+  }
+  return [x, y, z];
+}
+
+// Нарисовать кубик и его тень в текущем положении
 function renderTableDice() {
   const d = tableDice;
   const s = diceSize();
+  const z = Math.max(0, d.z);
   d.el.style.setProperty('--dice-size', s + 'px');
-  d.el.style.transform =
-    `translate3d(${d.x - s / 2}px, ${d.y - s / 2}px, 0) scale(${1 + 0.35 * d.lift})`;
+  d.el.style.transform = `translate3d(${d.x - s / 2}px, ${d.y - s / 2}px, ${z}px)`;
   d.cube.style.transform = `rotateX(${d.rx}deg) rotateY(${d.ry}deg)`;
-  // Тень уходит в сторону и бледнеет, когда кубик подлетает
-  d.shadow.style.transform = `translate(${6 + 22 * d.lift}px, ${10 + 30 * d.lift}px) scale(${1 - 0.25 * d.lift})`;
-  d.shadow.style.opacity = String(0.55 - 0.3 * d.lift);
+
+  // Свет на гранях: чем прямее грань смотрит на свет, тем она светлее
+  for (const f of d.faces) {
+    const n = rotateDiceNormal(DICE_FACE_NORMALS[f.dataset.face], d.rx, d.ry);
+    const lit = Math.max(0, n[0] * DICE_LIGHT[0] + n[1] * DICE_LIGHT[1] + n[2] * DICE_LIGHT[2]);
+    f.style.filter = `brightness(${(0.55 + 0.55 * lit).toFixed(3)})`;
+  }
+
+  // Тень: на столе под кубиком; чем выше кубик, тем дальше, больше и размытее тень
+  const h = z / s;
+  d.shadow.style.width = s + 'px';
+  d.shadow.style.height = s + 'px';
+  d.shadow.style.transform =
+    `translate(${d.x - s / 2 + s * 0.1 + z * 0.35}px, ${d.y - s / 2 + s * 0.22 + z * 0.55}px) scale(${1 + h * 0.35})`;
+  // Стол тёмный — тень делаем плотной, чтобы её было видно и в полёте
+  d.shadow.style.opacity = String(Math.max(0.45, 0.95 - h * 0.35));
+  d.shadow.style.filter = `blur(${(2 + h * 7).toFixed(1)}px)`;
 }
 
 function clampDiceToScreen(pos) {
@@ -1639,6 +1715,7 @@ function setDiceGrabbable(on) {
   tableDice.grabbable = on;
   tableDice.dragging = false;
   tableDice.el.classList.toggle('grabbable', on);
+  tableDice.layer.classList.toggle('grab-mode', on);
   tableDice.el.classList.remove('dragging');
 }
 
@@ -1659,22 +1736,7 @@ function setDiceBanner(title, hint) {
   return b;
 }
 
-// Кубик лежит на поле и ждёт броска — слегка покачивается
-function idleDice() {
-  const start = performance.now();
-  const tick = (now) => {
-    if (tableDice.dragging) { tableDice.raf = requestAnimationFrame(tick); return; }
-    const t = (now - start) / 1000;
-    tableDice.rx = -22 + Math.sin(t * 2.2) * 8;
-    tableDice.ry = 28 + Math.sin(t * 1.6) * 14;
-    tableDice.lift = 0.06 + Math.sin(t * 2.6) * 0.04;
-    renderTableDice();
-    tableDice.raf = requestAnimationFrame(tick);
-  };
-  tableDice.raf = requestAnimationFrame(tick);
-}
-
-// Кто-то должен бросить: кубик появляется в центре поля.
+// Кто-то должен бросить: кубик лежит на столе (там, где лёг в прошлый раз, или в центре).
 // Бросающий может схватить его и швырнуть, остальные ждут.
 function showDiceWaiting(data) {
   ensureTableDice();
@@ -1682,11 +1744,14 @@ function showDiceWaiting(data) {
   tableDice.badge.classList.remove('visible');
   tableDice.layer.classList.add('active');
 
-  tableDice.x = window.innerWidth / 2;
-  tableDice.y = window.innerHeight / 2;
-  tableDice.lift = 0;
+  if (!tableDice.placed) {
+    tableDice.x = window.innerWidth / 2;
+    tableDice.y = window.innerHeight / 2;
+    tableDice.placed = true;
+  }
+  clampDiceToScreen(tableDice);
+  tableDice.z = 0;
   renderTableDice();
-  idleDice();
 
   const isMine = currentUser && data.playerId === currentUser.id && !data.auto;
   setDiceGrabbable(isMine);
@@ -1720,7 +1785,7 @@ function onDicePointerDown(e) {
   tableDice.grabDX = e.clientX - tableDice.x;
   tableDice.grabDY = e.clientY - tableDice.y;
   tableDice.samples = [{ t: performance.now(), x: tableDice.x, y: tableDice.y }];
-  tableDice.lift = 0.25;
+  tableDice.z = DICE_SIM.handZ * diceZScale(); // кубик поднят над столом
   renderTableDice();
 }
 
@@ -1779,7 +1844,7 @@ function nearestAngle(current, target) {
   return target + 360 * Math.round((current - target) / 360);
 }
 
-// Кубик брошен: у всех игроков он катится по одной траектории и ложится нужной гранью
+// Кубик брошен: у всех игроков он падает и катится по одной траектории и ложится нужной гранью
 function showDiceRoll(data) {
   ensureTableDice();
   stopDiceMotion();
@@ -1789,11 +1854,16 @@ function showDiceRoll(data) {
   setDiceBanner(`🎲 ${data.playerName} — ${data.reason}`, data.hint || '');
 
   const W = window.innerWidth, H = window.innerHeight;
-  const toss = data.toss || { x: 0.5, y: 0.5, vx: 1.5, vy: 0.4, spin: 0 };
+  const toss = data.toss || { x: 0.5, y: 0.5, vx: 1.5, vy: 0.4, spin: 0, auto: true };
   const half = diceSize() / 2 + DICE_SIM.margin;
+  const zs = diceZScale();
   const st = {
     x: toss.x * W, y: toss.y * H,
     vx: toss.vx * W, vy: toss.vy * H,
+    // Из руки кубик вылетает с небольшой высоты, у бота — влетает сверху
+    z: (toss.auto ? DICE_SIM.autoZ : DICE_SIM.handZ) * zs,
+    vz: (toss.auto ? DICE_SIM.autoVz : DICE_SIM.handVz) * zs,
+    onTable: false,
     rx: tableDice.rx, ry: tableDice.ry,
     t: 0, settle: null
   };
@@ -1801,7 +1871,26 @@ function showDiceRoll(data) {
 
   const step = (dt) => {
     st.t += dt;
-    const k = Math.exp(-DICE_SIM.friction * dt);
+
+    // Падение и отскоки от стола
+    if (!st.onTable) {
+      st.vz -= DICE_SIM.gravity * zs * dt;
+      st.z += st.vz * dt;
+      if (st.z <= 0) {
+        st.z = 0;
+        if (-st.vz > DICE_SIM.minHop * zs) {
+          st.vz = -st.vz * DICE_SIM.restitution;
+          st.vx *= DICE_SIM.hitSlow;
+          st.vy *= DICE_SIM.hitSlow;
+        } else {
+          st.vz = 0;
+          st.onTable = true;
+        }
+      }
+    }
+
+    // Торможение: о стол сильнее, в воздухе слабее
+    const k = Math.exp(-(st.onTable ? DICE_SIM.friction : DICE_SIM.airDrag) * dt);
     st.vx *= k;
     st.vy *= k;
     st.x += st.vx * dt;
@@ -1814,9 +1903,10 @@ function showDiceRoll(data) {
     if (st.y > H - half) { st.y = 2 * (H - half) - st.y; st.vy = -Math.abs(st.vy) * DICE_SIM.bounce; }
 
     if (st.t < DICE_SIM.settleFrom) {
-      // Катится: поворот пропорционален пройденному пути
-      st.rx -= st.vy * dt * DICE_SIM.rollDeg;
-      st.ry += st.vx * dt * DICE_SIM.rollDeg * (1 + 0.15 * (toss.spin || 0));
+      // Катится (в воздухе — крутится чуть быстрее): поворот пропорционален пройденному пути
+      const spin = DICE_SIM.rollDeg * (st.onTable ? 1 : DICE_SIM.airSpin);
+      st.rx -= st.vy * dt * spin;
+      st.ry += st.vx * dt * spin * (1 + 0.15 * (toss.spin || 0));
     } else {
       // Доворачивается на выпавшую грань
       if (!st.settle) {
@@ -1832,15 +1922,6 @@ function showDiceRoll(data) {
     }
   };
 
-  // Подскоки: кубик подлетает при броске и пару раз отскакивает от стола
-  const liftAt = (t) => {
-    const hops = [[0, 0.5, 1], [0.5, 0.32, 0.45], [0.82, 0.22, 0.18]];
-    for (const [from, len, h] of hops) {
-      if (t >= from && t < from + len) return Math.sin(Math.PI * (t - from) / len) * h;
-    }
-    return 0;
-  };
-
   if (typeof playSfx === 'function') playSfx('dice', 0.9);
 
   const total = Math.round(DICE_SIM.duration / DICE_SIM.dt);
@@ -1851,9 +1932,9 @@ function showDiceRoll(data) {
     while (done < want) { step(DICE_SIM.dt); done++; }
     tableDice.x = st.x;
     tableDice.y = st.y;
+    tableDice.z = st.z;
     tableDice.rx = st.rx;
     tableDice.ry = st.ry;
-    tableDice.lift = liftAt(st.t);
     renderTableDice();
 
     if (done < total) {
@@ -1862,6 +1943,8 @@ function showDiceRoll(data) {
     }
     // Кубик лёг — показываем, что выпало
     tableDice.raf = null;
+    tableDice.z = 0;
+    renderTableDice();
     tableDice.badge.textContent = data.result;
     tableDice.badge.classList.add('visible');
     setDiceBanner(

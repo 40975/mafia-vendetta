@@ -80,7 +80,7 @@ function addCoins(stats, amount) {
 const DEFENSE_TIMEOUT = 15000; // время на решение «потратить карту?»
 const DISCARD_TIMEOUT = 30000; // время на выбор лишних карт для сброса в конце хода
 const DICE_TIMEOUT = 15000;    // время, чтобы бросить кубик самому (потом бросится автоматически)
-const DICE_ANIM_MS = 3200;     // кубик катится по полю ~2.1 с, потом результат виден, прежде чем игра продолжится
+const DICE_ANIM_MS = 3300;     // кубик падает и катится по полю ~2.2 с, потом результат виден, прежде чем игра продолжится
 const DICE_MAX_SPEED = 3.5;    // предел скорости броска (в долях экрана в секунду)
 const BOT_DICE_DELAY = 900;    // пауза перед броском бота
 
@@ -915,7 +915,8 @@ function sanitizeThrow(t) {
     x: clamp(num(t && t.x, 0.5), 0.05, 0.95),
     y: clamp(num(t && t.y, 0.5), 0.05, 0.95),
     vx, vy,
-    spin: clamp(num(t && t.spin, 0), -1, 1)
+    spin: clamp(num(t && t.spin, 0), -1, 1),
+    auto: false
   };
 }
 
@@ -927,12 +928,14 @@ function randomThrow() {
   const angle = (Math.random() - 0.5) * 1.2;
   const speed = 1.6 + Math.random() * 1.6;
   const dir = fromLeft ? 1 : -1;
-  return sanitizeThrow({
+  const toss = sanitizeThrow({
     x, y,
     vx: dir * speed * Math.cos(angle),
     vy: speed * Math.sin(angle),
     spin: Math.random() * 2 - 1
   });
+  toss.auto = true; // кубик влетает сверху, а не вылетает из руки игрока
+  return toss;
 }
 
 // Бросок кубика с учётом навыка «Фортуна» (два броска, лучший результат).
