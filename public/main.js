@@ -24,6 +24,18 @@ let skillCost = 3;
 const ROLE_NAMES = { sheriff: 'Шериф', mafia: 'Мафия', detective: 'Детектив', renegade: 'Отступник' };
 const SLOT_ICONS = { weapon: '🔫', car: '🚗', casino: '🎰', zasada: '⛺' };
 
+// Горизонтальные карты (инвентарь). Их картинка main/<id>.png повёрнута на 90° — вертикально,
+// для руки; а лежат они горизонтально — main/land/<id>.png: в слоте планшета и при увеличении
+const HORIZONTAL_CARDS = new Set([
+  'avtomat', 'avtomobil', 'avtomobil2a', 'avtomobil2b', 'drobovik', 'kazino',
+  'pistolet-avtomat', 'pistolet', 'poluavtomat', 'pulemet', 'vintovka', 'zasada'
+]);
+
+// Картинка карты основной колоды: в руке — вертикально, на столе/в планшете — как лежит
+function mainCardSrc(id, lying) {
+  return (lying && HORIZONTAL_CARDS.has(id) ? 'img/cards/main/land/' : 'img/cards/main/') + id + '.png';
+}
+
 // Характеристики оружия для отображения (совпадают с сервером)
 const WEAPON_INFO = {
   'pistolet':         { range: 2, shots: 1 },
@@ -1136,7 +1148,7 @@ function openTablet(player) {
             const wrap = document.createElement('div');
             wrap.className = 'te-weapon-wrap';
             const img = document.createElement('img');
-            img.src = 'img/cards/main/' + eq[slot].id + '.png';
+            img.src = mainCardSrc(eq[slot].id, true);
             img.className = 'te-card';
             img.draggable = false;
             const badge = document.createElement('div');
@@ -1157,7 +1169,7 @@ function openTablet(player) {
             zone.appendChild(wrap);
           } else {
             const img = document.createElement('img');
-            img.src = 'img/cards/main/' + eq[slot].id + '.png';
+            img.src = mainCardSrc(eq[slot].id, true);
             img.className = 'te-card';
             img.title = eq[slot].name;
             img.draggable = false;
@@ -1586,9 +1598,15 @@ window.addEventListener('dice3d-throw', (e) => {
     const name = img.alt || img.closest('.hand-card')?.querySelector('.card-name')?.textContent || '';
     zoomName.textContent = name;
     zoomName.style.display = name ? '' : 'none';
-    if (zoomImg.getAttribute('src') !== img.getAttribute('src')) {
+    // Горизонтальную карту показываем крупно так, как она лежит — горизонтально
+    let src = img.getAttribute('src');
+    const m = src.match(/img\/cards\/main\/([\w-]+)\.png$/);
+    const lying = !!(m && HORIZONTAL_CARDS.has(m[1]));
+    if (lying) src = mainCardSrc(m[1], true);
+    zoom.classList.toggle('landscape', lying);
+    if (zoomImg.getAttribute('src') !== src) {
       zoomImg.onload = () => { if (currentImg === img) place(img); };
-      zoomImg.src = img.getAttribute('src');
+      zoomImg.src = src;
     }
     zoom.classList.add('visible');
     place(img);

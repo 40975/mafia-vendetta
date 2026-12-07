@@ -1668,3 +1668,107 @@ body.action-btns-visible .my-hand {
   border-color: #d4a843;
   background: rgba(212, 168, 67, 0.12);
 }
+
+/* ====================================
+   Карты как настоящие
+   ==================================== */
+/* Картинки карт вырезаны по краю карты, углы скруглённые и прозрачные (tools/crop-cards.py).
+   Поэтому квадратные рамки и прямоугольные тени вокруг них убраны: тень и подсветка
+   повторяют форму карты (filter: drop-shadow), а картинка не растягивается (object-fit: contain) */
+.hand-card {
+  border: none;
+  background: transparent;
+  overflow: visible;
+  border-radius: 0;
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.65));
+}
+
+.hand-card img { object-fit: contain; }
+
+.hand-card .card-name {
+  border-radius: 0 0 7px 7px;
+}
+
+.hand-card:hover {
+  box-shadow: none;
+  filter: drop-shadow(0 10px 14px rgba(212, 168, 67, 0.6));
+}
+
+.hand-card.selected {
+  box-shadow: none;
+  filter: drop-shadow(0 0 4px rgba(230, 57, 70, 1)) drop-shadow(0 0 12px rgba(230, 57, 70, 0.8));
+}
+
+/* Колоды: стопка повторяет форму рубашки */
+.deck-img {
+  border: none;
+  box-shadow: none;
+  filter:
+    drop-shadow(2px 2px 0 rgba(255, 255, 255, 0.08))
+    drop-shadow(2px 2px 0 rgba(255, 255, 255, 0.05))
+    drop-shadow(0 6px 10px rgba(0, 0, 0, 0.6));
+}
+
+/* Открытые навыки на столе: зелёная подсветка вместо рамки */
+.skill-open-card {
+  object-fit: contain;
+  border: none;
+  box-shadow: none;
+  filter: drop-shadow(0 0 3px rgba(76, 175, 80, 0.9)) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.6));
+}
+
+.skill-wrap:hover .skill-open-card {
+  box-shadow: none;
+  filter: drop-shadow(0 0 4px rgba(212, 168, 67, 1)) drop-shadow(0 8px 14px rgba(212, 168, 67, 0.5));
+}
+
+/* Карты на планшете */
+.te-card {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.65));
+}
+
+.te-card.te-skill {
+  filter: drop-shadow(0 0 3px rgba(76, 175, 80, 0.9)) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.6));
+}
+
+.tablet-role-card,
+.tablet-character-card {
+  border: none;
+  box-shadow: none;
+}
+
+/* Персонаж — без обрезки, чтобы тень повторяла форму карты.
+   Карта роли остаётся с обрезкой: внутри неё лежит надпись-накладка роли, которая без
+   обрезки вылезает на соседний слот */
+.tablet-character-card { overflow: visible; }
+
+.tablet-role-card .card-face,
+.tablet-character-card .card-face {
+  object-fit: contain;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.6));
+}
+
+/* Карты персонажей при выборе */
+.character-card {
+  border: none;
+  box-shadow: none;
+  overflow: visible;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.6));
+}
+
+.character-card .card-face { object-fit: contain; }
+
+.character-card:hover:not(.taken):not(.disabled) {
+  box-shadow: none;
+  filter: drop-shadow(0 8px 14px rgba(255, 255, 255, 0.35));
+}
+
+/* Окна выбора карт */
+.defense-card img { border-radius: 0; }
+
+/* Увеличенная горизонтальная карта — шире */
+.card-zoom.landscape { width: 440px; }
+

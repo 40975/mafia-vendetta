@@ -325,6 +325,7 @@ img {
   .tablet-modal .tablet-name { font-size: 1.05rem; }
 
   .card-zoom { width: min(300px, 78vw); }
+  .card-zoom.landscape { width: min(440px, 94vw); }
 }
 
 /* =====================================================
