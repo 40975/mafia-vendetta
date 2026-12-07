@@ -10,7 +10,7 @@
 
 const CANNON = require('cannon-es');
 
-const TABLE_DEPTH = 8;
+const TABLE_DEPTH = 11.4;
 const DICE_HALF = 0.5;
 const STEP = 1 / 120;          // шаг физики
 const FRAME_EVERY = 4;         // в траекторию пишем каждый 4-й шаг (30 кадров в секунду)

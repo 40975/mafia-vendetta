@@ -13,7 +13,7 @@
 
 import * as THREE from '/vendor/three/three.module.min.js';
 
-const TABLE_DEPTH = 8;      // как в dice-physics.js (кубик — 1/8 высоты стола)
+const TABLE_DEPTH = 11.4;   // как в dice-physics.js (кубик — около 1/11 высоты стола)
 const HAND_HEIGHT = 1.6;    // на такой высоте кубик в руке
 const EDGE_MARGIN = 0.8;    // кубик в руке не подходит к стенке ближе
 const CAMERA_TILT = THREE.MathUtils.degToRad(20); // смотрим на стол чуть сбоку
