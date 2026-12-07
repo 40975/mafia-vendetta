@@ -1520,6 +1520,16 @@ socket.on('gameEnded', () => {
   if (window.Dice3D) window.Dice3D.hide();
 });
 
+// Другой игрок держит кубик и водит им
+socket.on('diceDrag', (data) => {
+  if (window.Dice3D) window.Dice3D.drag(data);
+});
+
+// Я вожу кубиком в руке — пусть все видят (если пакет потерялся — не страшно, придёт следующий)
+window.addEventListener('dice3d-drag', (e) => {
+  socket.volatile.emit('diceDrag', e.detail);
+});
+
 // Я швырнул кубик — отправляем на сервер, откуда и с какой силой
 window.addEventListener('dice3d-throw', (e) => {
   socket.emit('throwDice', e.detail);

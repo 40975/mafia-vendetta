@@ -406,6 +406,25 @@ io.on('connection', (socket) => {
     endTurn(code);
   });
 
+  // Игрок держит кубик и водит им — показываем это всем остальным вживую
+  socket.on('diceDrag', (d) => {
+    const code = socket.data.roomCode;
+    const user = socket.data.user;
+    if (!code || !rooms[code] || !user || !d) return;
+
+    const pending = rooms[code].pendingDice;
+    if (!pending || pending.playerId !== user.id) return;
+    const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
+    const q = Array.isArray(d.q) && d.q.length === 4 ? d.q.map(num) : [0, 0, 0, 1];
+    socket.to(code).volatile.emit('diceDrag', {
+      playerId: user.id,
+      x: Math.min(1, Math.max(0, num(d.x))),
+      y: Math.min(1, Math.max(0, num(d.y))),
+      aspect: Math.min(2.6, Math.max(0.4, num(d.aspect) || 1.6)),
+      q
+    });
+  });
+
   // Игрок сам швырнул кубик по полю: откуда и с какой скоростью
   socket.on('throwDice', (throwData) => {
     const code = socket.data.roomCode;

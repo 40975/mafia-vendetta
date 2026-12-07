@@ -9,6 +9,8 @@
 //   Dice3D.waiting(data, isMine) — кто-то должен бросить (isMine — бросаю я)
 //   Dice3D.roll(data)            — кубик брошен, в data.sim траектория
 //   Dice3D.hide()                — убрать кубик
+//   Dice3D.drag(data)            — другой игрок держит кубик и водит им (data от сервера)
+//   событие window 'dice3d-drag'  — я вожу кубиком в руке (detail уходит на сервер, его видят все)
 //   событие window 'dice3d-throw' — я швырнул кубик (detail уходит на сервер)
 
 import * as THREE from '/vendor/three/three.module.min.js';
@@ -18,6 +20,7 @@ const HAND_HEIGHT = 1.6;    // на такой высоте кубик в рук
 const EDGE_MARGIN = 0.8;    // кубик в руке не подходит к стенке ближе
 const CAMERA_TILT = THREE.MathUtils.degToRad(20); // смотрим на стол чуть сбоку
 const FRAME_RATE = 30;      // кадров траектории в секунду (как пишет сервер)
+const DRAG_SEND_MS = 50;    // как часто отправлять положение кубика в руке (20 раз в секунду)
 
 // Грани кубика: порядок материалов BoxGeometry — +x, -x, +y, -y, +z, -z.
 // Противоположные грани в сумме дают 7, как у настоящего кубика.
@@ -71,6 +74,10 @@ const st = {
   hideTimer: null, countdown: null,
   play: null,             // проигрываемая траектория
   samples: [],
+  waitingFor: null,       // кто сейчас бросает
+  lastDragSent: 0,
+  remotePos: new THREE.Vector3(),     // куда другой игрок поднёс кубик
+  remoteQuat: new THREE.Quaternion(),
   bodyQuat: new THREE.Quaternion(),   // поворот «физического» кубика
   faceFix: new THREE.Quaternion()     // поворот модели, чтобы сверху оказалось выпавшее число
 };
@@ -150,32 +157,39 @@ function fitCamera(aspect) {
   st.camera.aspect = W / H;
 
   const depth = TABLE_DEPTH, width = depth * aspect;
-  const corners = [];
-  for (const x of [-width / 2, width / 2]) {
-    for (const z of [-depth / 2, depth / 2]) {
-      corners.push(new THREE.Vector3(x, 0, z), new THREE.Vector3(x, 1, z));
-    }
-  }
   const place = (d) => {
     st.camera.position.set(0, d * Math.cos(CAMERA_TILT), d * Math.sin(CAMERA_TILT));
     st.camera.lookAt(0, 0, 0);
     st.camera.updateProjectionMatrix();
     st.camera.updateMatrixWorld();
   };
-  const fits = (d) => {
-    place(d);
-    return corners.every(c => {
-      const p = c.clone().project(st.camera);
-      return Math.abs(p.x) <= 0.98 && Math.abs(p.y) <= 0.98;
-    });
+  // Расстояние, на котором весь стол такой ширины помещается на экран (подбор делением пополам)
+  const fitDistance = (tableWidth) => {
+    const corners = [];
+    for (const x of [-tableWidth / 2, tableWidth / 2]) {
+      for (const z of [-depth / 2, depth / 2]) {
+        corners.push(new THREE.Vector3(x, 0, z), new THREE.Vector3(x, 1, z));
+      }
+    }
+    let lo = 5, hi = 200;
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      place(mid);
+      const fits = corners.every(c => {
+        const p = c.clone().project(st.camera);
+        return Math.abs(p.x) <= 0.98 && Math.abs(p.y) <= 0.98;
+      });
+      if (fits) hi = mid; else lo = mid;
+    }
+    return hi;
   };
-  // Подбор расстояния делением пополам
-  let lo = 5, hi = 200;
-  for (let i = 0; i < 40; i++) {
-    const mid = (lo + hi) / 2;
-    if (fits(mid)) hi = mid; else lo = mid;
-  }
-  place(hi);
+  let dist = fitDistance(width);
+  // Стол бросающего другой формы (например, он на компьютере, а я на телефоне) — целиком он
+  // уменьшил бы кубик до крошки. Не даём кубику стать меньше 75% обычного: края стола
+  // тогда чуть выходят за экран, зато кубик хорошо видно
+  const ownDist = fitDistance(depth * (W / H));
+  dist = Math.min(dist, ownDist / 0.75);
+  place(dist);
 
   const r = Math.max(width, depth) / 2 + 2;
   const sc = st.light.shadow.camera;
@@ -213,6 +227,11 @@ function loop(now) {
   st.raf = null;
   if (st.mode === 'hidden') return;
   if (st.mode === 'rolling') stepPlayback(now);
+  if (st.mode === 'remote') {
+    // Кубик в чужой руке: плавно догоняем присланное положение
+    st.dice.position.lerp(st.remotePos, 0.35);
+    st.bodyQuat.slerp(st.remoteQuat, 0.35);
+  }
   if (st.grabbable && st.mode === 'waiting') {
     // Подсветка «возьми меня»
     const k = 0.12 + 0.1 * Math.sin(now / 220);
@@ -278,6 +297,7 @@ function throwOut(detail) {
 // Кто-то должен бросить: кубик лежит на столе. Бросающий может схватить его и швырнуть.
 function waiting(data, isMine) {
   clearTimers();
+  st.waitingFor = data.playerId;
   st.badge.classList.remove('visible');
   if (st.fallbackBtn) { st.fallbackBtn.remove(); st.fallbackBtn = null; }
 
@@ -356,6 +376,7 @@ function onPointerDown(e) {
   const p = pointerToTable(e) || st.dice.position.clone();
   st.dice.position.set(p.x, HAND_HEIGHT, p.z);
   st.samples = [{ t: performance.now(), x: p.x, z: p.z }];
+  sendDrag(true);
 }
 
 function onPointerMove(e) {
@@ -370,6 +391,40 @@ function onPointerMove(e) {
   const now = performance.now();
   st.samples.push({ t: now, x: p.x, z: p.z });
   while (st.samples.length > 2 && now - st.samples[0].t > 100) st.samples.shift();
+  sendDrag(false);
+}
+
+// Положение кубика в руке — всем остальным игрокам (не чаще DRAG_SEND_MS)
+function sendDrag(force) {
+  const now = performance.now();
+  if (!force && now - st.lastDragSent < DRAG_SEND_MS) return;
+  st.lastDragSent = now;
+  const width = TABLE_DEPTH * st.aspect;
+  window.dispatchEvent(new CustomEvent('dice3d-drag', {
+    detail: {
+      x: st.dice.position.x / width + 0.5,
+      y: st.dice.position.z / TABLE_DEPTH + 0.5,
+      aspect: st.aspect,
+      q: [st.bodyQuat.x, st.bodyQuat.y, st.bodyQuat.z, st.bodyQuat.w]
+    }
+  }));
+}
+
+// Другой игрок держит кубик: показываем его в той же точке стола, приподнятым
+function drag(d) {
+  if (!st.ok || d.playerId !== st.waitingFor) return;
+  if (st.mode !== 'waiting' && st.mode !== 'remote') return;
+  if (Math.abs(d.aspect - st.aspect) > 0.01) fitCamera(d.aspect);
+  const width = TABLE_DEPTH * st.aspect;
+  st.remotePos.set((d.x - 0.5) * width, HAND_HEIGHT, (d.y - 0.5) * TABLE_DEPTH);
+  st.remoteQuat.set(d.q[0], d.q[1], d.q[2], d.q[3]).normalize();
+  if (st.mode === 'waiting') {
+    // Первое движение: кубик «взяли в руку»
+    st.mode = 'remote';
+    const title = st.banner.querySelector('.dice-banner-title');
+    if (title) title.textContent = title.textContent.replace('бросает кубик…', 'взял(а) кубик и замахивается…');
+  }
+  startLoop();
 }
 
 function onPointerUp() {
@@ -475,4 +530,4 @@ function showResult(data) {
 }
 
 init();
-window.Dice3D = { waiting, roll, hide };
+window.Dice3D = { waiting, roll, hide, drag };
