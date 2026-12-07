@@ -83,6 +83,8 @@ function init() {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.className = 'dice3d-canvas';
+    // three.js сам ставит холсту display: block — прячем его, пока нет броска
+    renderer.domElement.style.display = 'none';
     document.body.appendChild(renderer.domElement);
     st.renderer = renderer;
   } catch (e) {
@@ -256,14 +258,14 @@ function setGrabbable(on) {
 }
 
 function show() {
-  if (st.ok) st.renderer.domElement.classList.add('active');
+  if (st.ok) st.renderer.domElement.style.display = 'block';
 }
 
 function hide() {
   clearTimers();
   st.mode = 'hidden';
   setGrabbable(false);
-  if (st.ok) st.renderer.domElement.classList.remove('active');
+  if (st.ok) st.renderer.domElement.style.display = 'none';
   st.banner.classList.remove('active');
   st.badge.classList.remove('visible');
   if (st.fallbackBtn) { st.fallbackBtn.remove(); st.fallbackBtn = null; }

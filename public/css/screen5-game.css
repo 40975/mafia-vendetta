@@ -1579,10 +1579,8 @@ body.action-btns-visible .my-hand {
   height: 100vh;
   z-index: 60000;
   pointer-events: none;
-  display: none;
+  /* Показ и скрытие — из dice3d.js (style.display), three.js сам ставит холсту display */
 }
-
-.dice3d-canvas.active { display: block; }
 
 /* Невидимая «ручка» поверх кубика — за неё кубик хватают мышкой или пальцем */
 .dice3d-handle {
