@@ -1549,16 +1549,23 @@ function buildDiceCube() {
 }
 
 let diceOverlayEl = null;
+let diceHideTimer = null;
+let diceWaitTimer = null;
 
-function showDiceRoll(data) {
+// Окно кубика: подпись «кто и зачем бросает», подсказка, 3D-кубик и строка под ним
+function openDiceBox(data) {
   if (!diceOverlayEl) {
     diceOverlayEl = document.createElement('div');
     diceOverlayEl.id = 'diceOverlay';
     diceOverlayEl.className = 'dice-overlay';
     document.body.appendChild(diceOverlayEl);
   }
+  // Новый бросок — отменяем таймеры прошлого окна, чтобы они не закрыли это
+  clearTimeout(diceHideTimer);
+  clearInterval(diceWaitTimer);
 
   diceOverlayEl.innerHTML = '';
+  diceOverlayEl.onclick = null;
 
   const box = document.createElement('div');
   box.className = 'dice-box';
@@ -1568,6 +1575,13 @@ function showDiceRoll(data) {
   label.textContent = `🎲 ${data.playerName} — ${data.reason}`;
   box.appendChild(label);
 
+  if (data.hint) {
+    const hint = document.createElement('div');
+    hint.className = 'dice-hint';
+    hint.textContent = data.hint;
+    box.appendChild(hint);
+  }
+
   const stage = document.createElement('div');
   stage.className = 'dice-stage';
   box.appendChild(stage);
@@ -1575,12 +1589,65 @@ function showDiceRoll(data) {
   const cube = buildDiceCube();
   stage.appendChild(cube);
 
+  diceOverlayEl.appendChild(box);
+  diceOverlayEl.classList.add('active');
+  return { box, stage, cube };
+}
+
+// Кто-то должен бросить кубик: бросающий видит кнопку, остальные — ожидание
+function showDiceWaiting(data) {
+  const { box, stage, cube } = openDiceBox(data);
+  cube.classList.add('dice-idle');
+
+  const isMine = currentUser && data.playerId === currentUser.id && !data.auto;
+  if (isMine) {
+    const btn = document.createElement('button');
+    btn.className = 'dice-throw-btn';
+    btn.textContent = '🎲 Бросить кубик';
+    const timerEl = document.createElement('div');
+    timerEl.className = 'dice-wait';
+
+    const throwDice = () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = 'Бросаю…';
+      clearInterval(diceWaitTimer);
+      timerEl.textContent = '';
+      socket.emit('throwDice');
+    };
+    btn.onclick = throwDice;
+    stage.classList.add('dice-stage-clickable');
+    stage.onclick = throwDice; // можно бросить и тапом по самому кубику
+
+    box.appendChild(btn);
+    box.appendChild(timerEl);
+    if (typeof playSfx === 'function') playSfx('alert', 0.6);
+
+    // Обратный отсчёт: потом сервер бросит за игрока сам
+    let secondsLeft = Math.ceil((data.timeout || 15000) / 1000);
+    timerEl.textContent = `⏱ ${secondsLeft} — потом кубик бросится сам`;
+    diceWaitTimer = setInterval(() => {
+      secondsLeft--;
+      if (secondsLeft <= 0) { clearInterval(diceWaitTimer); timerEl.textContent = ''; return; }
+      timerEl.textContent = `⏱ ${secondsLeft} — потом кубик бросится сам`;
+    }, 1000);
+  } else {
+    const wait = document.createElement('div');
+    wait.className = 'dice-wait';
+    wait.textContent = `${data.playerName} бросает кубик…`;
+    box.appendChild(wait);
+    // Зрителю можно закрыть окно, бросок он всё равно увидит
+    diceOverlayEl.onclick = () => diceOverlayEl.classList.remove('active');
+  }
+}
+
+// Кубик брошен: у всех игроков одна и та же 3D-анимация и результат
+function showDiceRoll(data) {
+  const { box, cube } = openDiceBox(data);
+
   const resultEl = document.createElement('div');
   resultEl.className = 'dice-result';
   box.appendChild(resultEl);
-
-  diceOverlayEl.appendChild(box);
-  diceOverlayEl.classList.add('active');
 
   if (typeof playSfx === 'function') playSfx('dice', 0.9);
 
@@ -1599,8 +1666,8 @@ function showDiceRoll(data) {
     resultEl.classList.add('visible');
   }, 1650);
 
-  // Скрыть через 3.5 сек
-  setTimeout(() => {
+  // Скрыть через 3.5 сек (если за это время не начался новый бросок)
+  diceHideTimer = setTimeout(() => {
     diceOverlayEl.classList.remove('active');
   }, 3600);
 
@@ -1608,6 +1675,7 @@ function showDiceRoll(data) {
   diceOverlayEl.onclick = () => diceOverlayEl.classList.remove('active');
 }
 
+socket.on('diceWaiting', showDiceWaiting);
 socket.on('diceRoll', showDiceRoll);
 
 // ====================================

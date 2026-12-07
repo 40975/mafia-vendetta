@@ -1658,6 +1658,58 @@ body.action-btns-visible .my-hand {
   translate: 0 0;
 }
 
+/* Что решает бросок — под подписью кубика */
+.dice-hint {
+  color: #b8a888;
+  font-size: 0.9rem;
+  margin-top: -12px;
+}
+
+/* Кубик объёмный и выступает за свою площадку — даём ему место сверху и снизу */
+.dice-box .dice-stage {
+  margin: 14px 0 10px;
+}
+
+/* Кубик ждёт броска — слегка покачивается */
+.dice-cube.dice-idle {
+  animation: diceIdle 2.4s ease-in-out infinite;
+}
+
+@keyframes diceIdle {
+  0%, 100% { transform: rotateX(-22deg) rotateY(28deg); }
+  50%      { transform: rotateX(-32deg) rotateY(52deg) translateY(-6px); }
+}
+
+.dice-stage-clickable { cursor: pointer; }
+
+/* Кнопка «Бросить кубик» у того, кто бросает */
+.dice-throw-btn {
+  padding: 14px 30px;
+  background: linear-gradient(135deg, #d4a843, #b8902f);
+  color: #0a0a1a;
+  border: none;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 1.1rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 22px rgba(212, 168, 67, 0.45);
+  animation: pulse 1.4s infinite;
+}
+
+.dice-throw-btn:disabled {
+  animation: none;
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Строка ожидания под кубиком: «… бросает кубик» или обратный отсчёт */
+.dice-wait {
+  color: #f0dcb0;
+  font-size: 0.95rem;
+  min-height: 1.2em;
+}
+
 /* Моя карточка в списке игроков — выделена золотом */
 .player-card-side.me {
   border-color: #d4a843;

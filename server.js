@@ -79,6 +79,9 @@ function addCoins(stats, amount) {
 }
 const DEFENSE_TIMEOUT = 15000; // время на решение «потратить карту?»
 const DISCARD_TIMEOUT = 30000; // время на выбор лишних карт для сброса в конце хода
+const DICE_TIMEOUT = 15000;    // время, чтобы бросить кубик самому (потом бросится автоматически)
+const DICE_ANIM_MS = 2400;     // сколько крутится кубик и виден результат, прежде чем игра продолжится
+const BOT_DICE_DELAY = 900;    // пауза перед броском бота
 
 const ROLE_NAMES = { sheriff: 'Шериф', mafia: 'Мафия', detective: 'Детектив', renegade: 'Отступник' };
 
@@ -392,10 +395,20 @@ io.on('connection', (socket) => {
 
     const room = rooms[code];
     if (room.gameOver) return;
-    if (room.pendingDefense) return; // ждём решения по защите
+    if (roomBusy(room)) return; // ждём решения по защите, броска кубика или выбора сброса
     if (!room.players[room.turnIndex] || room.players[room.turnIndex].id !== user.id) return;
 
     endTurn(code);
+  });
+
+  // Игрок бросает кубик сам — по кнопке на своём экране
+  socket.on('throwDice', () => {
+    const code = socket.data.roomCode;
+    const user = socket.data.user;
+    if (!code || !rooms[code] || !user) return;
+
+    const pending = rooms[code].pendingDice;
+    if (pending && pending.playerId === user.id) pending.roll();
   });
 
   // Игрок выбрал, какие лишние карты сбросить в конце хода
@@ -417,7 +430,7 @@ io.on('connection', (socket) => {
 
     const room = rooms[code];
     if (!room.gameStarted || room.gameOver) return;
-    if (room.pendingDefense || room.pendingDiscard) return;
+    if (roomBusy(room)) return;
     if (!room.players[room.turnIndex] || room.players[room.turnIndex].id !== user.id) return;
     if (!['weapon', 'car', 'casino', 'zasada'].includes(slot)) return;
 
@@ -475,6 +488,11 @@ function leaveCurrentRoom(socket) {
     if (resolve) resolve(null);
   }
 
+  // Если игрок сейчас должен бросить кубик — кубик бросается за него, иначе цепочка зависнет
+  if (room.pendingDice && room.pendingDice.playerId === user.id) {
+    room.pendingDice.roll();
+  }
+
   if (room.gameStarted && !room.gameOver) {
     // Игра идёт — игрок "погибает", но остаётся в списке, чтобы не ломать порядок ходов
     if (room.playerStats && room.playerStats[user.id] && room.playerStats[user.id].hearts > 0) {
@@ -486,7 +504,7 @@ function leaveCurrentRoom(socket) {
       if (room.pendingDiscard && room.pendingDiscard.playerId === user.id) {
         resolveDiscard(code, null);
       } else if (room.players[room.turnIndex] && room.players[room.turnIndex].id === user.id) {
-        endTurn(code);
+        endTurnWhenFree(code, user.id);
       } else {
         checkWinCondition(code);
       }
@@ -801,6 +819,8 @@ function startGameLoop(code) {
   room.pendingDefense = null;
   if (room.pendingDiscard) clearTimeout(room.pendingDiscard.timeout);
   room.pendingDiscard = null;
+  if (room.pendingDice) clearTimeout(room.pendingDice.timeout);
+  room.pendingDice = null;
 
   // Начальная раздача: шериф 5, остальные 4
   for (const p of room.players) {
@@ -866,34 +886,83 @@ function d6() {
   return Math.floor(Math.random() * 6) + 1;
 }
 
-// Бросок кубика с учётом навыка «Фортуна» (два броска, лучший результат)
+// Что решает бросок — подсказка над кубиком
+const DICE_HINTS = {
+  'Живущий Джо': '6 — +1 жизнь',
+  'Луи Ростовщик': '5–6 — +1 монета',
+  'Марко Марино': '5–6 — выстрел не считается',
+  'Засада': '1–2 — промах',
+  'Никки Король': '5–6 — двойной урон',
+  'Бешеный Пёс': '1 — −1 жизнь'
+};
+
+// Идёт выбор защиты, сброс карт или бросок кубика — остальные действия ждут
+function roomBusy(room) {
+  return !!(room.pendingDefense || room.pendingDiscard || room.pendingDice);
+}
+
+// Бросок кубика с учётом навыка «Фортуна» (два броска, лучший результат).
+// Живой игрок бросает сам — у него на экране кнопка; бот и игрок офлайн бросают автоматически.
+// Все игроки видят ожидание и 3D-бросок. Промис отдаёт результат, когда анимация у всех закончилась.
 function rollDice(code, playerId, reason) {
-  const room = rooms[code];
-  const player = room.players.find(p => p.id === playerId);
-  const name = player ? player.displayName : '???';
+  return new Promise((resolve) => {
+    const room = rooms[code];
+    if (!room) { resolve(d6()); return; }
+    const player = room.players.find(p => p.id === playerId);
+    const name = player ? player.displayName : '???';
+    const auto = !player || player.isBot || !getSocketIdByUserId(playerId, code);
 
-  const rolls = [d6()];
-  if (hasSkill(room, playerId, 'fortuna')) {
-    rolls.push(d6());
-  }
-  const best = Math.max(...rolls);
+    let rolled = false;
+    const doRoll = () => {
+      if (rolled) return;
+      rolled = true;
+      clearTimeout(pending.timeout);
 
-  // Анимация 3D-кубика у всех игроков
-  io.to(code).emit('diceRoll', {
-    playerId,
-    playerName: name,
-    reason,
-    rolls,
-    result: best,
-    fortuna: rolls.length > 1
+      const rolls = [d6()];
+      if (hasSkill(room, playerId, 'fortuna')) {
+        rolls.push(d6());
+      }
+      const best = Math.max(...rolls);
+
+      // Анимация 3D-кубика у всех игроков
+      io.to(code).emit('diceRoll', {
+        playerId,
+        playerName: name,
+        reason,
+        hint: DICE_HINTS[reason] || '',
+        rolls,
+        result: best,
+        fortuna: rolls.length > 1
+      });
+
+      if (rolls.length > 1) {
+        addToLog(code, `🎲 ${name} (${reason}): выпало ${rolls.join(' и ')} → берёт ${best} (Фортуна)`);
+      } else {
+        addToLog(code, `🎲 ${name} (${reason}): выпало ${best}`);
+      }
+
+      // Следствие броска наступает, когда все увидели, что выпало
+      setTimeout(() => {
+        if (room.pendingDice === pending) room.pendingDice = null;
+        resolve(best);
+      }, DICE_ANIM_MS);
+    };
+
+    const pending = { playerId, roll: doRoll, timeout: null };
+    room.pendingDice = pending;
+
+    io.to(code).emit('diceWaiting', {
+      playerId,
+      playerName: name,
+      reason,
+      hint: DICE_HINTS[reason] || '',
+      auto,
+      timeout: DICE_TIMEOUT
+    });
+
+    // Бот «берёт кубик в руку» и бросает через паузу; живой игрок — по кнопке или по таймауту
+    pending.timeout = setTimeout(doRoll, auto ? BOT_DICE_DELAY : DICE_TIMEOUT);
   });
-
-  if (rolls.length > 1) {
-    addToLog(code, `🎲 ${name} (${reason}): выпало ${rolls.join(' и ')} → берёт ${best} (Фортуна)`);
-  } else {
-    addToLog(code, `🎲 ${name} (${reason}): выпало ${best}`);
-  }
-  return best;
 }
 
 function alivePlayers(room) {
@@ -978,7 +1047,7 @@ function healPlayer(code, playerId, amount) {
 // Начало / конец хода
 // ====================================
 
-function startTurn(code) {
+async function startTurn(code) {
   const room = rooms[code];
   if (!room || room.gameOver) return;
 
@@ -993,19 +1062,25 @@ function startTurn(code) {
   const player = room.players[room.turnIndex];
   const stats = room.playerStats[player.id];
   room.currentPhase = 'draw';
-  room.turnData = { shots: 0, played: 0, flemmyUsed: false };
+  const turnData = room.turnData = { shots: 0, played: 0, flemmyUsed: false };
+  addToLog(code, `—— Ход игрока ${player.displayName} ——`);
 
-  // --- Способности в начале хода ---
+  // После броска кубика проверяем, что игра и этот ход всё ещё идут
+  const turnStillOn = () => rooms[code] && !room.gameOver && room.turnData === turnData;
+
+  // --- Способности в начале хода (кубик бросает сам игрок) ---
   const char = getChar(room, player.id);
   if (char && char.id === 'living-joe' && stats.hearts < stats.maxHearts) {
-    const roll = rollDice(code, player.id, 'Живущий Джо');
+    const roll = await rollDice(code, player.id, 'Живущий Джо');
+    if (!turnStillOn()) return;
     if (roll === 6) {
       stats.hearts += 1;
       addToLog(code, `${player.displayName} (Живущий Джо) восстанавливает 1 жизнь (${stats.hearts}/${stats.maxHearts})`);
     }
   }
   if (char && char.id === 'louie-usurer') {
-    const roll = rollDice(code, player.id, 'Луи Ростовщик');
+    const roll = await rollDice(code, player.id, 'Луи Ростовщик');
+    if (!turnStillOn()) return;
     if (roll >= 5) {
       const gained = addCoins(stats, 1);
       addToLog(code, gained > 0
@@ -1024,6 +1099,9 @@ function startTurn(code) {
   }
   emitStats(code);
 
+  // Игрок вышел из игры, пока бросал кубик, — ход переходит дальше
+  if (stats.hearts <= 0) { finishTurn(code); return; }
+
   // --- Добор ---
   drawCards(code, player.id, 2);
   sendHand(code, player.id);
@@ -1040,19 +1118,29 @@ function startTurn(code) {
     phase: 'action'
   });
 
-  addToLog(code, `—— Ход игрока ${player.displayName} ——`);
-
   // Если ходит бот — запускаем его логику
   if (player.isBot) {
     botPlayTurn(code, player.id);
   }
 }
 
+// Завершить ход игрока, как только закончатся бросок кубика / выбор защиты
+function endTurnWhenFree(code, playerId) {
+  const room = rooms[code];
+  if (!room || room.gameOver) return;
+  if (!room.players[room.turnIndex] || room.players[room.turnIndex].id !== playerId) return;
+  if (roomBusy(room) || room.currentPhase !== 'action') {
+    setTimeout(() => endTurnWhenFree(code, playerId), 500);
+    return;
+  }
+  endTurn(code);
+}
+
 function endTurn(code) {
   const room = rooms[code];
   if (!room || room.gameOver) return;
-  if (room.pendingDefense) return; // нельзя завершить ход во время выбора защиты
-  if (room.pendingDiscard) return; // уже ждём, какие карты игрок сбросит
+  if (roomBusy(room)) return; // идёт выбор защиты, бросок кубика или уже ждём выбор сброса
+  if (room.currentPhase !== 'action') return; // ход ещё не начался (кубик в начале хода)
   const player = room.players[room.turnIndex];
 
   // Тони Лис: не сыграл ни одной карты — +2 карты
@@ -1504,7 +1592,12 @@ function botDefenseDecision(room, botId, type, ctx, prompt) {
 // Выстрел: цепочка защиты
 // ====================================
 
-function resolveShot(code, fromId, toId, opts) {
+// askDefense в виде промиса — чтобы цепочки выстрела шли по шагам вместе с бросками кубика
+function askDefenseP(code, defenderId, type, ctx) {
+  return new Promise(resolve => askDefense(code, defenderId, type, ctx, resolve));
+}
+
+async function resolveShot(code, fromId, toId, opts) {
   const room = rooms[code];
   if (!room || room.gameOver) return;
   opts = opts || {};
@@ -1523,9 +1616,10 @@ function resolveShot(code, fromId, toId, opts) {
 
   addToLog(code, `${attacker.displayName} стреляет в ${target.displayName} 🔫`);
 
-  // Марко Марино: кубик 5-6 — выстрел не считается (автоматически)
+  // Марко Марино: кубик 5-6 — выстрел не считается
   if (targetChar && targetChar.id === 'marco-marino') {
-    const roll = rollDice(code, toId, 'Марко Марино');
+    const roll = await rollDice(code, toId, 'Марко Марино');
+    if (!rooms[code] || room.gameOver) return;
     if (roll >= 5) {
       addToLog(code, `${target.displayName} (Марко Марино) избегает выстрела!`);
       return;
@@ -1534,7 +1628,8 @@ function resolveShot(code, fromId, toId, opts) {
 
   // Засада цели: кубик 1-2 — шар прошёл мимо (не работает против «Острого обоняния»)
   if (targetEq && targetEq.zasada && !hasSkill(room, fromId, 'ostroe-obonyanie')) {
-    const roll = rollDice(code, toId, 'Засада');
+    const roll = await rollDice(code, toId, 'Засада');
+    if (!rooms[code] || room.gameOver) return;
     if (roll <= 2) {
       addToLog(code, `Засада спасает ${target.displayName} — шар прошёл мимо!`);
       return;
@@ -1557,10 +1652,9 @@ function resolveShot(code, fromId, toId, opts) {
 
   // Выбор защиты: мимо / музыкант / пропустить
   const mimoNeeded = hasSkill(room, fromId, 'strelba-obeih-ruk') ? 2 : 1;
-  askDefense(code, toId, 'shot', { fromId, mimoNeeded, redirected: opts.redirected }, (decision) => {
-    const room = rooms[code];
-    if (!room || room.gameOver) return;
-
+  const decision = await askDefenseP(code, toId, 'shot', { fromId, mimoNeeded, redirected: opts.redirected });
+  if (!rooms[code] || room.gameOver) return;
+  {
     if (decision && decision.option === 'mimo') {
       for (let i = 0; i < mimoNeeded; i++) playDefenseCard(code, toId, 'mimo');
       addToLog(code, `${target.displayName} уклоняется (Мимо${mimoNeeded > 1 ? ' x2' : ''})!`);
@@ -1591,7 +1685,7 @@ function resolveShot(code, fromId, toId, opts) {
           addToLog(code, `${target.displayName} (Музыкант) переводит выстрел на ${newTarget.displayName}!`);
           sendHand(code, toId);
           broadcastHandsCount(code);
-          resolveShot(code, fromId, newTargetId, { redirected: true });
+          await resolveShot(code, fromId, newTargetId, { redirected: true });
           return;
         }
       }
@@ -1601,7 +1695,8 @@ function resolveShot(code, fromId, toId, opts) {
     // Никки Король: кубик 5-6 — дополнительный урон
     let damage = 1;
     if (attackerChar && attackerChar.id === 'nicky-king' && attackerTraitsWork) {
-      const roll = rollDice(code, fromId, 'Никки Король');
+      const roll = await rollDice(code, fromId, 'Никки Король');
+      if (!rooms[code] || room.gameOver) return;
       if (roll >= 5) {
         damage = 2;
         addToLog(code, `${attacker.displayName} (Никки Король) наносит дополнительный урон!`);
@@ -1619,19 +1714,21 @@ function resolveShot(code, fromId, toId, opts) {
         !hasSkill(room, p.id, 'inkognito') &&
         distanceBetween(room, fromId, p.id) <= range
       );
+      // По очереди: каждый бросает кубик, и защита от удара решается до броска следующего
       for (const p of inZone) {
-        if (room.gameOver) break;
-        const roll = rollDice(code, p.id, 'Бешеный Пёс');
+        if (!rooms[code] || room.gameOver) break;
+        if (room.playerStats[p.id].hearts <= 0) continue;
+        const roll = await rollDice(code, p.id, 'Бешеный Пёс');
         if (roll === 1) {
-          madDogHit(code, fromId, p.id);
+          await madDogHit(code, fromId, p.id);
         }
       }
     }
-  });
+  }
 }
 
 // Урон от Бешеного Пса: защита засадой (1-2) или мимо
-function madDogHit(code, fromId, victimId) {
+async function madDogHit(code, fromId, victimId) {
   const room = rooms[code];
   if (!room || room.gameOver) return;
   const victim = room.players.find(p => p.id === victimId);
@@ -1640,7 +1737,8 @@ function madDogHit(code, fromId, victimId) {
 
   // Марко Марино: кубик 5-6 — выстрел не считается
   if (victimChar && victimChar.id === 'marco-marino') {
-    const roll = rollDice(code, victimId, 'Марко Марино');
+    const roll = await rollDice(code, victimId, 'Марко Марино');
+    if (!rooms[code] || room.gameOver) return;
     if (roll >= 5) {
       addToLog(code, `${victim.displayName} (Марко Марино) избегает бешеной атаки!`);
       return;
@@ -1648,7 +1746,8 @@ function madDogHit(code, fromId, victimId) {
   }
 
   if (victimEq && victimEq.zasada && !hasSkill(room, fromId, 'ostroe-obonyanie')) {
-    const roll = rollDice(code, victimId, 'Засада');
+    const roll = await rollDice(code, victimId, 'Засада');
+    if (!rooms[code] || room.gameOver) return;
     if (roll <= 2) {
       addToLog(code, `Засада спасает ${victim.displayName} от бешеной атаки!`);
       return;
@@ -1668,17 +1767,15 @@ function madDogHit(code, fromId, victimId) {
     return;
   }
 
-  askDefense(code, victimId, 'shot', { fromId, mimoNeeded: 1 }, (decision) => {
-    const room = rooms[code];
-    if (!room || room.gameOver) return;
-    if (decision && (decision.option === 'mimo' || decision.option === 'vorovstvoMimo')) {
-      playDefenseCard(code, victimId, decision.option === 'mimo' ? 'mimo' : 'vorovstvo');
-      addToLog(code, `${victim.displayName} уклоняется от бешеной атаки!`);
-      return;
-    }
-    addToLog(code, `${victim.displayName} подвергается бешеной атаке!`);
-    applyDamage(code, fromId, victimId, 1, 'Бешеный Пёс');
-  });
+  const decision = await askDefenseP(code, victimId, 'shot', { fromId, mimoNeeded: 1 });
+  if (!rooms[code] || room.gameOver) return;
+  if (decision && (decision.option === 'mimo' || decision.option === 'vorovstvoMimo')) {
+    playDefenseCard(code, victimId, decision.option === 'mimo' ? 'mimo' : 'vorovstvo');
+    addToLog(code, `${victim.displayName} уклоняется от бешеной атаки!`);
+    return;
+  }
+  addToLog(code, `${victim.displayName} подвергается бешеной атаке!`);
+  applyDamage(code, fromId, victimId, 1, 'Бешеный Пёс');
 }
 
 // ====================================
@@ -1701,6 +1798,9 @@ function playCardFromHand(code, playerId, cardUid, targetId, mode, equipSlot) {
   }
   if (room.pendingDefense) {
     return { ok: false, error: 'Подождите, идёт выбор защиты' };
+  }
+  if (room.pendingDice) {
+    return { ok: false, error: 'Подождите, бросают кубик' };
   }
 
   const hand = room.playerHands[playerId];
@@ -1833,39 +1933,39 @@ function playCardFromHand(code, playerId, cardUid, targetId, mode, equipSlot) {
 }
 
 // Особый выстрел Флемми: каждая цель может защититься засадой или мимо
-function flemmyShot(code, fromId, victimIds) {
+// Особый выстрел Флемми: по очереди по каждой жертве
+async function flemmyShot(code, fromId, victimIds) {
+  for (const victimId of victimIds) {
+    const room = rooms[code];
+    if (!room || room.gameOver) return;
+    await flemmyShotOne(code, fromId, victimId);
+  }
+}
+
+async function flemmyShotOne(code, fromId, victimId) {
   const room = rooms[code];
-  if (!room || room.gameOver || victimIds.length === 0) return;
-
-  const victimId = victimIds[0];
-  const rest = victimIds.slice(1);
-
-  const finish = () => {
-    if (!room.gameOver && rest.length > 0) flemmyShot(code, fromId, rest);
-  };
-
   const victim = room.players.find(p => p.id === victimId);
-  if (!victim || room.playerStats[victimId].hearts <= 0) { finish(); return; }
+  if (!victim || room.playerStats[victimId].hearts <= 0) return;
 
   const victimEq = room.equipment[victimId];
   const victimChar = getChar(room, victimId);
 
   // Марко Марино: кубик 5-6 — выстрел не считается
   if (victimChar && victimChar.id === 'marco-marino') {
-    const roll = rollDice(code, victimId, 'Марко Марино');
+    const roll = await rollDice(code, victimId, 'Марко Марино');
+    if (!rooms[code] || room.gameOver) return;
     if (roll >= 5) {
       addToLog(code, `${victim.displayName} (Марко Марино) избегает особого выстрела!`);
-      finish();
       return;
     }
   }
 
   // Засада: 1-2 промах
   if (victimEq && victimEq.zasada && !hasSkill(room, fromId, 'ostroe-obonyanie')) {
-    const roll = rollDice(code, victimId, 'Засада');
+    const roll = await rollDice(code, victimId, 'Засада');
+    if (!rooms[code] || room.gameOver) return;
     if (roll <= 2) {
       addToLog(code, `Засада спасает ${victim.displayName} от особого выстрела!`);
-      finish();
       return;
     }
   }
@@ -1880,21 +1980,17 @@ function flemmyShot(code, fromId, victimIds) {
     addToLog(code, `${victim.displayName} (Джеки Старик) сбрасывает 2 карты и избегает особого выстрела!`);
     sendHand(code, victimId);
     broadcastHandsCount(code);
-    finish();
     return;
   }
 
-  askDefense(code, victimId, 'shot', { fromId, mimoNeeded: 1 }, (decision) => {
-    const room = rooms[code];
-    if (!room || room.gameOver) { finish(); return; }
-    if (decision && (decision.option === 'mimo' || decision.option === 'vorovstvoMimo')) {
-      playDefenseCard(code, victimId, decision.option === 'mimo' ? 'mimo' : 'vorovstvo');
-      addToLog(code, `${victim.displayName} уклоняется от особого выстрела!`);
-    } else {
-      applyDamage(code, fromId, victimId, 1, 'особый выстрел');
-    }
-    finish();
-  });
+  const decision = await askDefenseP(code, victimId, 'shot', { fromId, mimoNeeded: 1 });
+  if (!rooms[code] || room.gameOver) return;
+  if (decision && (decision.option === 'mimo' || decision.option === 'vorovstvoMimo')) {
+    playDefenseCard(code, victimId, decision.option === 'mimo' ? 'mimo' : 'vorovstvo');
+    addToLog(code, `${victim.displayName} уклоняется от особого выстрела!`);
+  } else {
+    applyDamage(code, fromId, victimId, 1, 'особый выстрел');
+  }
 }
 
 function applyCardEffectNormal(code, playerId, card, targetId, equipSlot) {
@@ -2121,6 +2217,7 @@ function buySkillFor(code, playerId, skillUid) {
     return { ok: false, error: 'Покупать навыки можно только в свой ход' };
   }
   if (room.pendingDiscard) return { ok: false, error: 'Сначала выберите карты для сброса' };
+  if (room.pendingDefense || room.pendingDice) return { ok: false, error: 'Подождите окончания броска или защиты' };
 
   const stats = room.playerStats[playerId];
   if (stats.coins < SKILL_COST) {
@@ -2217,6 +2314,7 @@ function buyHeartFor(code, playerId) {
     return { ok: false, error: 'Обменивать монеты можно только в свой ход' };
   }
   if (room.pendingDiscard) return { ok: false, error: 'Сначала выберите карты для сброса' };
+  if (room.pendingDefense || room.pendingDice) return { ok: false, error: 'Подождите окончания броска или защиты' };
 
   const stats = room.playerStats[playerId];
   if (stats.coins < SKILL_COST) {
@@ -2277,7 +2375,7 @@ function botPlayTurn(code, botId) {
   const turnRef = room.turnData;
   setTimeout(() => {
     const r = rooms[code];
-    if (!r || r.gameOver || r.pendingDefense) return;
+    if (!r || r.gameOver || roomBusy(r)) return;
     if (r.turnData !== turnRef) return; // ход уже давно сменился — это был чужой страховочный таймер
     if (r.players[r.turnIndex] && r.players[r.turnIndex].id === botId && r.currentPhase === 'action') {
       endTurn(code);
@@ -2395,8 +2493,8 @@ function botPlayTurn(code, botId) {
   const runStep = () => {
     if (!rooms[code] || rooms[code].gameOver) return;
 
-    // Если идёт диалог защиты — ждём его конца
-    if (rooms[code].pendingDefense) {
+    // Если идёт диалог защиты или бросок кубика — ждём его конца
+    if (roomBusy(rooms[code])) {
       setTimeout(runStep, 700);
       return;
     }
@@ -2420,7 +2518,7 @@ function botPlayTurn(code, botId) {
     const spendCoins = () => {
       const rr = rooms[code];
       if (!rr || rr.gameOver || !isMyTurn()) return;
-      if (rr.pendingDefense) { setTimeout(spendCoins, 400); return; }
+      if (roomBusy(rr)) { setTimeout(spendCoins, 400); return; }
       if (guard++ >= 4) return; // максимум 4 покупки за ход
 
       const st = rr.playerStats[botId];
@@ -2448,7 +2546,7 @@ function botPlayTurn(code, botId) {
       const waitAndEnd = () => {
         const r = rooms[code];
         if (!r || r.gameOver || !isMyTurn()) return;
-        if (r.pendingDefense) { setTimeout(waitAndEnd, 1000); return; }
+        if (roomBusy(r)) { setTimeout(waitAndEnd, 1000); return; }
         endTurn(code);
       };
       waitAndEnd();
@@ -2461,6 +2559,11 @@ function botPlayTurn(code, botId) {
 // ====================================
 // Запуск
 // ====================================
+// Цепочки ходов асинхронные (ждут кубик и защиту) — ошибка в них не должна ронять сервер
+process.on('unhandledRejection', (err) => {
+  console.error('Ошибка в игровой цепочке:', err);
+});
+
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
   console.log(`Сервер запущен на порту ${PORT}`);
