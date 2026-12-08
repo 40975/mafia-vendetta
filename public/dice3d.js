@@ -4,6 +4,7 @@
 // Кубик — настоящая 3D-модель со светом и тенью на столе. Бросок считает сервер
 // физическим движком (dice-physics.js) и присылает всем готовую траекторию;
 // здесь мы её только проигрываем. Свой бросок: схватить кубик мышкой или пальцем и швырнуть.
+// Выпавшее число — та грань, что после физики оказалась сверху: всё решает сам бросок.
 //
 // Связь с main.js:
 //   Dice3D.waiting(data, isMine) — кто-то должен бросить (isMine — бросаю я)
@@ -23,13 +24,9 @@ const FRAME_RATE = 30;      // кадров траектории в секунд
 const DRAG_SEND_MS = 50;    // как часто отправлять положение кубика в руке (20 раз в секунду)
 
 // Грани кубика: порядок материалов BoxGeometry — +x, -x, +y, -y, +z, -z.
-// Противоположные грани в сумме дают 7, как у настоящего кубика.
+// Противоположные грани в сумме дают 7, как у настоящего кубика. Так же числа
+// считает сервер (FACE_OF_AXIS в dice-physics.js)
 const FACE_NUMBERS = [3, 4, 1, 6, 2, 5];
-const FACE_NORMAL = {
-  3: [1, 0, 0], 4: [-1, 0, 0],
-  1: [0, 1, 0], 6: [0, -1, 0],
-  2: [0, 0, 1], 5: [0, 0, -1]
-};
 
 const PIPS = {
   1: [[1, 1]],
@@ -78,8 +75,7 @@ const st = {
   lastDragSent: 0,
   remotePos: new THREE.Vector3(),     // куда другой игрок поднёс кубик
   remoteQuat: new THREE.Quaternion(),
-  bodyQuat: new THREE.Quaternion(),   // поворот «физического» кубика
-  faceFix: new THREE.Quaternion()     // поворот модели, чтобы сверху оказалось выпавшее число
+  bodyQuat: new THREE.Quaternion()    // поворот кубика
 };
 
 function init() {
@@ -201,7 +197,7 @@ function fitCamera(aspect) {
 
 function render() {
   if (!st.ok) return;
-  st.dice.quaternion.multiplyQuaternions(st.bodyQuat, st.faceFix);
+  st.dice.quaternion.copy(st.bodyQuat);
   st.renderer.render(st.scene, st.camera);
   placeHandle();
 }
@@ -435,11 +431,12 @@ function onPointerUp() {
   const dt = Math.max(0.016, (last.t - first.t) / 1000);
   let vx = (last.x - first.x) / dt;
   let vz = (last.z - first.z) / dt;
-  // Просто нажали или едва сдвинули — кубик всё равно бросается, в случайную сторону
+  if (!Number.isFinite(vx) || !Number.isFinite(vz)) { vx = 0; vz = 0; }
+  // Просто отпустили или едва сдвинули — кубик мягко падает и чуть прокатывается
   if (Math.hypot(vx, vz) < 3) {
     const a = Math.random() * Math.PI * 2;
-    vx = Math.cos(a) * 9;
-    vz = Math.sin(a) * 9;
+    vx = Math.cos(a) * 2.5;
+    vz = Math.sin(a) * 2.5;
   }
   st.mode = 'waiting-server';
   setGrabbable(false);
@@ -452,7 +449,9 @@ function onPointerUp() {
     vy: vz / TABLE_DEPTH,
     h: HAND_HEIGHT,
     aspect: st.aspect,
-    spin: Math.random() * 2 - 1
+    spin: Math.random() * 2 - 1,
+    // как кубик повёрнут в руке — с этой стороны он и полетит
+    q: [st.bodyQuat.x, st.bodyQuat.y, st.bodyQuat.z, st.bodyQuat.w]
   });
 }
 
@@ -473,11 +472,6 @@ function roll(data) {
   }
 
   fitCamera(sim.aspect);
-  // Модель поворачиваем так, чтобы в конце сверху оказалась грань с выпавшим числом
-  st.faceFix.setFromUnitVectors(
-    new THREE.Vector3(...FACE_NORMAL[data.result]),
-    new THREE.Vector3(...sim.up)
-  );
   st.play = { frames: sim.frames, start: performance.now(), data };
   st.mode = 'rolling';
   show();

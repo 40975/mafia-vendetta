@@ -83,7 +83,7 @@ const DEFENSE_TIMEOUT = 15000; // время на решение «потрат�
 const DISCARD_TIMEOUT = 30000; // время на выбор лишних карт для сброса в конце хода
 const DICE_TIMEOUT = 15000;    // время, чтобы бросить кубик самому (потом бросится автоматически)
 const DICE_RESULT_MS = 1100;   // после того как кубик лёг, результат виден столько, прежде чем игра продолжится
-const DICE_MAX_SPEED = 3.5;    // предел скорости броска (в долях стола в секунду)
+const DICE_MAX_SPEED = 6;      // предел скорости броска (в долях стола в секунду)
 const BOT_DICE_DELAY = 900;    // пауза перед броском бота
 
 const ROLE_NAMES = { sheriff: 'Шериф', mafia: 'Мафия', detective: 'Детектив', renegade: 'Отступник' };
@@ -941,6 +941,7 @@ function sanitizeThrow(t) {
     spin: clamp(num(t && t.spin, 0), -1, 1),
     h: clamp(num(t && t.h, 1.6), 0.8, 4),
     aspect: clamp(num(t && t.aspect, 1.6), 0.4, 2.6),
+    q: t && Array.isArray(t.q) && t.q.length === 4 ? t.q.map(v => num(v, 0)) : null,
     auto: false
   };
 }
@@ -981,11 +982,12 @@ function rollDice(code, playerId, reason) {
       rolled = true;
       clearTimeout(pending.timeout);
       const toss = throwData ? sanitizeThrow(throwData) : randomThrow();
+      // Число — та грань, что после физики оказалась сверху: всё решает сам бросок
       const sim = simulateDiceThrow(toss);
-
-      const rolls = [d6()];
+      const rolls = [sim.face];
       if (hasSkill(room, playerId, 'fortuna')) {
-        rolls.push(d6());
+        // Фортуна: второй бросок — тот же замах, но рука дрогнула иначе
+        rolls.push(simulateDiceThrow(toss).face);
       }
       const best = Math.max(...rolls);
 
