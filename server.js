@@ -5,7 +5,9 @@ const http = require('http');
 const { Server } = require('socket.io');
 require('dotenv').config();
 const path = require('path');
+const crypto = require('crypto');
 const { simulateDiceThrow } = require('./dice-physics');
+const accounts = require('./accounts');
 
 const app = express();
 const server = http.createServer(app);
@@ -19,11 +21,19 @@ const REDIRECT_URI = process.env.REDIRECT_URI || 'http://localhost:3000/callback
 if (!CLIENT_ID || !CLIENT_SECRET) {
   console.warn('⚠️  DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET не заданы!');
   console.warn('⚠️  Создай файл .env рядом с server.js (смотри .env.example) и перезапусти сервер.');
-  console.warn('⚠️  Вход через Discord работать не будет, но быстрая игра с ботами — будет.');
+  console.warn('⚠️  Вход через Discord работать не будет, но вход по почте и быстрая игра с ботами — будут.');
 }
 
-// Хранилища
-const users = {};
+// Ключи Google из .env (Google Cloud Console → APIs & Services → Credentials → OAuth client ID)
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
+const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3000/callback/google';
+
+if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
+  console.warn('⚠️  GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET не заданы — вход через Google работать не будет.');
+}
+
+// Хранилища (аккаунты и сессии входа — в accounts.js)
 const rooms = {};
 
 // === Персонажи (действуют автоматически, карта не тратится) ===
@@ -102,6 +112,7 @@ const BOT_NAMES = ['Сэм Кольт', 'Гремучий Джо', 'Роза', '
 
 // Отдаём HTML страницу
 app.use(express.static('public'));
+app.use(express.json({ limit: '10kb' }));
 // three.js для 3D-кубика — прямо из установленного пакета
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three', 'build')));
 
@@ -148,9 +159,7 @@ app.get('/callback', async (req, res) => {
     });
 
     const discordUser = userResponse.data;
-    const sessionId = Math.random().toString(36).substring(2);
-
-    users[sessionId] = {
+    const user = {
       id: discordUser.id,
       username: discordUser.username,
       displayName: discordUser.global_name || discordUser.username,
@@ -158,8 +167,9 @@ app.get('/callback', async (req, res) => {
         ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png`
         : `https://cdn.discordapp.com/embed/avatars/0.png`,
     };
+    const sessionId = accounts.createSession(user);
 
-    console.log(`Игрок вошёл: ${users[sessionId].displayName}`);
+    console.log(`Игрок вошёл (Discord): ${user.displayName}`);
     res.redirect('/?session=' + sessionId);
 
   } catch (error) {
@@ -169,14 +179,128 @@ app.get('/callback', async (req, res) => {
 });
 
 // ====================================
+// Google OAuth: вход и возврат
+// ====================================
+// state — случайная метка запроса: Google возвращает её обратно, и мы принимаем
+// только свои метки (защита от подделанного входа). Метка живёт 10 минут.
+const googleStates = new Map();
+
+app.get('/login/google', (req, res) => {
+  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
+    return res.status(500).send('Вход через Google не настроен: впиши GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET в файл .env и перезапусти сервер.');
+  }
+  const state = crypto.randomBytes(16).toString('hex');
+  googleStates.set(state, Date.now() + 10 * 60 * 1000);
+  for (const [s, exp] of googleStates) if (exp < Date.now()) googleStates.delete(s);
+
+  const url = 'https://accounts.google.com/o/oauth2/v2/auth'
+    + '?client_id=' + encodeURIComponent(GOOGLE_CLIENT_ID)
+    + '&redirect_uri=' + encodeURIComponent(GOOGLE_REDIRECT_URI)
+    + '&response_type=code'
+    + '&scope=' + encodeURIComponent('openid email profile')
+    + '&state=' + state
+    + '&prompt=select_account';
+  res.redirect(url);
+});
+
+app.get('/callback/google', async (req, res) => {
+  const { code, state } = req.query;
+  const exp = state && googleStates.get(state);
+  if (!exp || exp < Date.now()) return res.redirect('/?authError=' + encodeURIComponent('Вход через Google устарел — попробуйте ещё раз'));
+  googleStates.delete(state);
+  if (!code) return res.redirect('/?authError=' + encodeURIComponent('Вход через Google отменён'));
+
+  try {
+    const tokenResponse = await axios.post(
+      'https://oauth2.googleapis.com/token',
+      new URLSearchParams({
+        client_id: GOOGLE_CLIENT_ID,
+        client_secret: GOOGLE_CLIENT_SECRET,
+        grant_type: 'authorization_code',
+        code: String(code),
+        redirect_uri: GOOGLE_REDIRECT_URI,
+      }).toString(),
+      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
+    );
+
+    const info = (await axios.get('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${tokenResponse.data.access_token}` },
+    })).data;
+
+    const name = String(info.name || (info.email || 'Игрок').split('@')[0]).slice(0, 30);
+    const user = {
+      id: 'google_' + info.sub,
+      username: (info.email || name).split('@')[0],
+      displayName: name,
+      avatar: info.picture || accounts.letterAvatar(name),
+    };
+    const sessionId = accounts.createSession(user);
+    console.log(`Игрок вошёл (Google): ${user.displayName}`);
+    res.redirect('/?session=' + sessionId);
+  } catch (error) {
+    console.error('Ошибка входа через Google:', error.response?.data || error.message);
+    res.redirect('/?authError=' + encodeURIComponent('Не удалось войти через Google'));
+  }
+});
+
+// ====================================
+// Регистрация и вход по почте и паролю
+// ====================================
+function clientKey(req, email) {
+  return (req.ip || 'ip') + '|' + String(email || '').trim().toLowerCase();
+}
+
+app.post('/api/register', (req, res) => {
+  const { email, password, displayName } = req.body || {};
+  if (accounts.tooManyAttempts(clientKey(req, ''))) {
+    return res.status(429).json({ error: 'Слишком много попыток — подождите 10 минут' });
+  }
+  const result = accounts.register(email, password, displayName);
+  if (result.error) {
+    accounts.noteFailedAttempt(clientKey(req, ''));
+    return res.status(400).json({ error: result.error });
+  }
+  console.log(`Новый аккаунт: ${result.user.displayName}`);
+  res.json({ session: accounts.createSession(result.user) });
+});
+
+app.post('/api/login', (req, res) => {
+  const { email, password } = req.body || {};
+  const key = clientKey(req, email);
+  if (accounts.tooManyAttempts(key)) {
+    return res.status(429).json({ error: 'Слишком много попыток — подождите 10 минут' });
+  }
+  const result = accounts.login(email, password);
+  if (result.error) {
+    accounts.noteFailedAttempt(key);
+    return res.status(401).json({ error: result.error });
+  }
+  console.log(`Игрок вошёл (почта): ${result.user.displayName}`);
+  res.json({ session: accounts.createSession(result.user) });
+});
+
+app.post('/api/logout', (req, res) => {
+  accounts.endSession((req.body || {}).session);
+  res.json({ ok: true });
+});
+
+// Какие способы входа настроены на сервере — экран входа прячет ненастроенные
+app.get('/api/auth-config', (req, res) => {
+  res.json({
+    discord: !!(CLIENT_ID && CLIENT_SECRET),
+    google: !!(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET),
+  });
+});
+
+// ====================================
 // API: данные игрока по sessionId
 // ====================================
 app.get('/api/me', (req, res) => {
-  const sessionId = req.query.session;
-  if (!sessionId || !users[sessionId]) {
+  const user = accounts.getSessionUser(req.query.session);
+  if (!user) {
     return res.json({ loggedIn: false });
   }
-  res.json({ loggedIn: true, user: users[sessionId] });
+  res.json({ loggedIn: true, user });
 });
 
 // ====================================
@@ -2641,16 +2765,14 @@ server.listen(PORT, () => {
 // ====================================
 app.get('/bot', (req, res) => {
   const name = req.query.name || ('Бот ' + Math.floor(Math.random() * 1000));
-  const sessionId = 'bot_' + Math.random().toString(36).substring(2);
   const botId = 'bot_' + Math.random().toString(36).substring(2);
-
-  users[sessionId] = {
+  const sessionId = accounts.createSession({
     id: botId,
     username: name,
     displayName: name,
     avatar: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(name)}`,
     isBot: true
-  };
+  });
 
   console.log(`Создан бот: ${name}`);
   res.redirect('/?session=' + sessionId);

@@ -48,45 +48,141 @@ const WEAPON_INFO = {
 };
 
 // ====================================
-// Загрузка пользователя (Discord login)
+// Вход: по почте и паролю, через Google или Discord
 // ====================================
+// После входа через Google/Discord сервер возвращает на /?session=...;
+// ошибку входа — на /?authError=...
 const params = new URLSearchParams(window.location.search);
 const session = params.get('session');
+const authErrorFromUrl = params.get('authError');
 
 if (session) {
   localStorage.setItem('session', session);
+}
+if (session || authErrorFromUrl) {
   window.history.replaceState({}, '', '/');
 }
 
-const savedSession = localStorage.getItem('session');
+function showLobbyFor(user) {
+  currentUser = user;
+  document.getElementById('loginScreen').style.display = 'none';
+  document.getElementById('lobbyScreen').style.display = 'block';
+  document.getElementById('userName').textContent = user.displayName;
+  document.getElementById('userAvatar').src = user.avatar;
+}
 
-if (savedSession) {
-  fetch('/api/me?session=' + savedSession)
+function loadSession() {
+  const saved = localStorage.getItem('session');
+  if (!saved) return;
+  fetch('/api/me?session=' + encodeURIComponent(saved))
     .then(response => response.json())
     .then(data => {
-      if (data.loggedIn) {
-        currentUser = data.user;
-        document.getElementById('loginScreen').style.display = 'none';
-        document.getElementById('lobbyScreen').style.display = 'block';
-        document.getElementById('userName').textContent = data.user.displayName;
-        document.getElementById('userAvatar').src = data.user.avatar;
-      } else {
-        localStorage.removeItem('session');
-      }
+      if (data.loggedIn) showLobbyFor(data.user);
+      else localStorage.removeItem('session');
     });
+}
+
+loadSession();
+
+function setAuthError(text) {
+  const el = document.getElementById('authError');
+  if (el) el.textContent = text || '';
+}
+
+function setupAuthScreen() {
+  if (authErrorFromUrl) setAuthError(authErrorFromUrl);
+
+  // Вкладки «Вход» / «Регистрация»
+  document.querySelectorAll('.auth-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.auth-tab').forEach(t => t.classList.toggle('active', t === tab));
+      document.querySelectorAll('.auth-form').forEach(f => f.classList.toggle('active', f.dataset.tab === tab.dataset.tab));
+      setAuthError('');
+    });
+  });
+
+  // Отправка формы: сервер отвечает { session } или { error }
+  const submit = async (form, url, body) => {
+    const btn = form.querySelector('.auth-submit');
+    btn.disabled = true;
+    setAuthError('');
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.session) {
+        setAuthError(data.error || 'Не получилось — попробуйте ещё раз');
+        return;
+      }
+      localStorage.setItem('session', data.session);
+      form.reset();
+      loadSession();
+    } catch (e) {
+      setAuthError('Нет связи с сервером');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  document.getElementById('loginForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    if (!f.email.value.trim() || !f.password.value) return setAuthError('Введите почту и пароль');
+    submit(e.target, '/api/login', { email: f.email.value, password: f.password.value });
+  });
+
+  document.getElementById('registerForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    if (f.password.value !== f.password2.value) return setAuthError('Пароли не совпадают');
+    submit(e.target, '/api/register', {
+      displayName: f.displayName.value,
+      email: f.email.value,
+      password: f.password.value
+    });
+  });
+
+  // Ненастроенный способ входа (нет ключей на сервере) — кнопка бледная и объясняет почему
+  fetch('/api/auth-config').then(r => r.json()).then(cfg => {
+    for (const [id, ok, name] of [['googleBtn', cfg.google, 'Google'], ['discordBtn', cfg.discord, 'Discord']]) {
+      const btn = document.getElementById(id);
+      if (!btn || ok) continue;
+      btn.classList.add('unavailable');
+      btn.title = `Вход через ${name} пока не настроен на сервере`;
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        setAuthError(`Вход через ${name} пока не настроен на сервере — войдите по почте`);
+      });
+    }
+  }).catch(() => {});
+
+  // Выход из аккаунта
+  document.getElementById('logoutBtn').addEventListener('click', () => {
+    const s = localStorage.getItem('session');
+    localStorage.removeItem('session');
+    fetch('/api/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session: s })
+    }).finally(() => window.location.reload());
+  });
 }
 
 // ====================================
 // Кнопки
 // ====================================
 document.addEventListener('DOMContentLoaded', () => {
+  setupAuthScreen();
 
   document.getElementById('startGameBtn').addEventListener('click', () => {
     socket.emit('startGame');
   });
 
   document.getElementById('createGameBtn').addEventListener('click', () => {
-    if (!currentUser) return alert('Сначала войди через Discord');
+    if (!currentUser) return alert('Сначала войдите в аккаунт');
     socket.emit('createRoom', { user: currentUser });
   });
 
@@ -96,7 +192,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const quickBtn = document.getElementById('quickGameBtn');
   if (quickBtn) {
     quickBtn.addEventListener('click', () => {
-      if (!currentUser) return alert('Сначала войди через Discord (или открой /bot для теста)');
+      if (!currentUser) return alert('Сначала войдите в аккаунт');
       socket.emit('quickGame', { user: currentUser });
       showNotification('Собираем стол с ботами...');
     });

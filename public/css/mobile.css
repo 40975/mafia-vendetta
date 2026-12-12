@@ -77,8 +77,7 @@ img {
   .tagline {
     font-size: 1.1rem;
     letter-spacing: 4px;
-    transform: none;
-    margin-bottom: 32px;
+    top: 60px;
   }
 
   .discord-btn { padding: 14px 24px; font-size: 1rem; }

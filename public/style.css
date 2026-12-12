@@ -26,7 +26,13 @@ body {
   text-shadow: 0 0 50px rgba(230, 57, 70, 0.8);
   color: #888;
   margin-bottom: 0px;
-  transform: translateY(-350px);
+  /* надпись — у верхнего края экрана, над формой входа */
+  position: fixed;
+  top: 14px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  pointer-events: none;
 }
 
 .discord-btn {
@@ -54,6 +60,154 @@ body {
   width: 24px;
   height: 24px;
 }
+
+/* ===== Вход и регистрация ===== */
+.auth-card {
+  width: min(380px, calc(100vw - 32px));
+  margin: 0 auto;
+  padding: 22px 24px 20px;
+  background: rgba(12, 12, 28, 0.86);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(212, 168, 67, 0.35);
+  border-radius: 16px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  text-align: left;
+}
+
+.auth-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 16px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 10px;
+  padding: 4px;
+}
+
+.auth-tab {
+  flex: 1;
+  padding: 9px 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #b8b8c8;
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-tab.active {
+  background: linear-gradient(135deg, #d4a843, #b8902f);
+  color: #0a0a1a;
+}
+
+.auth-form { display: none; flex-direction: column; gap: 10px; }
+.auth-form.active { display: flex; }
+
+.auth-form input {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f1f1f1;
+  font-family: inherit;
+  font-size: 1rem;
+  outline: none;
+}
+
+.auth-form input:focus { border-color: #d4a843; }
+.auth-form input::placeholder { color: #8a8a9a; }
+
+.auth-submit {
+  margin-top: 4px;
+  padding: 12px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #d4a843, #b8902f);
+  color: #0a0a1a;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.auth-submit:disabled { opacity: 0.6; cursor: wait; }
+
+.auth-error {
+  min-height: 1.2em;
+  margin: 10px 0 0;
+  color: #ff6b6b;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  color: #8a8a9a;
+  font-size: 0.85rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.auth-card .discord-btn,
+.google-btn {
+  display: flex;
+  width: 100%;
+  justify-content: center;
+  padding: 12px 16px;
+  font-size: 1rem;
+}
+
+.google-btn {
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  background: #fff;
+  color: #1f1f1f;
+  text-decoration: none;
+  border-radius: 12px;
+  font-weight: 600;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.google-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.google-btn svg { width: 22px; height: 22px; }
+
+/* Способ входа не настроен на сервере (нет ключей в .env) */
+.google-btn.unavailable,
+.discord-btn.unavailable {
+  opacity: 0.45;
+  filter: grayscale(0.6);
+  cursor: not-allowed;
+}
+
+/* Кнопка выхода в карточке игрока */
+.logout-btn {
+  margin-left: auto;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  background: transparent;
+  color: #cfcfdc;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.logout-btn:hover { border-color: #e63946; color: #e63946; }
 
 /* ===== Корона хоста (общая) ===== */
 .crown {
